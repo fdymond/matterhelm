@@ -180,6 +180,7 @@ executor profile (see CLAUDE.md for orchestration mechanics).
 | S13-12 ✅ | Review device composition for single-pairing control | Decision recorded in ADR-015: keep the Aggregator bridge for one pairing; evidence links and rejected alternatives recorded | M | S13-8 | maintainer |
 | S13-13 ✅ | Isolate the sidecar from matter.js global configuration | The supervisor now scrubs undocumented inherited `MATTER_*` variables and redirects matter.js global config under sidecar storage; the adapter repairs scalar environment roots, with real-child and real-matter.js regressions | M | S13-8 | maintainer |
 | S13-14 ✅ | Unit-test the pairing-window clamp helper | Done: `Ui/WindowPlacement.ClampLocation`/`CenterIn` extracted from `PairingWindow` with no behaviour change; `WindowPlacementTests` covers windows wider, taller, or both larger than the work area, exact fit, negative-origin and zero-size work areas, and odd or negative centring remainders | S | S13-7 | maintainer |
+| S13-15 ✅ | Publish and attest release SBOMs and improve headless diagnostics | Release and candidate builds produce validated CycloneDX runtime and SPDX 2.2 distribution SBOMs; tag builds attest both against installer and zip subjects; five assets are verified; headless violations include Win32 window class names | M | S13-9..10 | maintainer |
 
 ## Deferred work
 

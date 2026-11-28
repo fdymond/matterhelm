@@ -12,6 +12,8 @@ ADR (see `docs/ENGINEERING-STANDARDS.md`).
 
 ### Added
 
+- CycloneDX bridge-runtime and SPDX 2.2 whole-distribution SBOMs are now
+  published with every release and cryptographically attested on tag builds.
 - Added the diagnostic-only
   `HTPC_BRIDGE_DISABLE_MDNS_SCOPEID_WORKAROUND=1` toggle for the Windows mDNS
   scope-id empirical matrix.

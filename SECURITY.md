@@ -83,9 +83,21 @@ verification steps.
 
 Every tagged release publishes `SHA256SUMS.txt` beside the installer and
 portable zip. Compare a downloaded artifact with that manifest before running
-it. Since v0.8.0, GitHub build-provenance attestations also cover both
-packages and the checksum manifest; verify them with
-`gh attestation verify <file> --repo fdymond/matterhelm`.
+it. The checksum manifest intentionally covers only those two binary release
+packages, preserving the built-in updater's input format; the additional
+CycloneDX bridge-runtime and SPDX 2.2 whole-distribution SBOM assets are
+verified through their attestations. Since v0.8.0, GitHub build-provenance
+attestations also cover both packages and the checksum manifest; verify them
+with `gh attestation verify <file> --repo fdymond/matterhelm`.
+
+Releases after v0.9.0 also publish these SBOMs. Fetch a release's packages and SBOMs with `gh release download <tag> --repo
+fdymond/matterhelm`. Each package is the subject of both SBOM attestations, so
+verify the downloaded installer or zip with `gh attestation verify <file>
+--repo fdymond/matterhelm --predicate-type https://cyclonedx.org/bom` and `gh
+attestation verify <file> --repo fdymond/matterhelm --predicate-type
+https://spdx.dev/Document/v2.2`. The latter is the versioned predicate URI that
+`actions/attest-sbom` derives from the document's `SPDX-2.2` declaration (under
+the `https://spdx.dev/Document` predicate family).
 
 Release packaging fails if strict SEA construction or required notice
 generation fails. `THIRD-PARTY-NOTICES.txt` covers bundled npm packages,
