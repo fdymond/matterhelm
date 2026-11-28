@@ -23,6 +23,7 @@ public sealed class HeadlessWindowInfo
 {
     public long Handle { get; set; }
     public int ProcessId { get; set; }
+    public string ClassName { get; set; }
     public string Title { get; set; }
 }
 
@@ -61,6 +62,9 @@ public static class HeadlessNative
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern int GetWindowText(IntPtr hWnd, StringBuilder text, int maxCount);
 
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, EntryPoint = "GetClassNameW")]
+    private static extern int GetClassName(IntPtr hWnd, StringBuilder className, int maxCount);
+
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern IntPtr CreateToolhelp32Snapshot(uint flags, uint processId);
 
@@ -88,10 +92,13 @@ public static class HeadlessNative
             int length = GetWindowTextLength(handle);
             var title = new StringBuilder(length + 1);
             GetWindowText(handle, title, title.Capacity);
+            var className = new StringBuilder(256);
+            GetClassName(handle, className, className.Capacity);
             windows.Add(new HeadlessWindowInfo
             {
                 Handle = handle.ToInt64(),
                 ProcessId = unchecked((int)processId),
+                ClassName = className.ToString(),
                 Title = title.ToString()
             });
             return true;
@@ -250,6 +257,7 @@ while ($true) {
             $violations[$key] = [PSCustomObject]@{
                 Pid = $window.ProcessId
                 Process = $name
+                Class = $window.ClassName
                 Title = $window.Title
             }
         }
@@ -317,8 +325,8 @@ $process.Dispose()
 
 if ($violations.Count -gt 0) {
     Write-Error 'Headless assertion failed: new visible window(s) appeared during the command.' -ErrorAction Continue
-    foreach ($violation in $violations.Values | Sort-Object Pid, Process, Title) {
-        Write-Error ("pid={0} process={1} title={2}" -f $violation.Pid, $violation.Process, $violation.Title) -ErrorAction Continue
+    foreach ($violation in $violations.Values | Sort-Object Pid, Process, Class, Title) {
+        Write-Error ("pid={0} process={1} class={2} title={3}" -f $violation.Pid, $violation.Process, $violation.Class, $violation.Title) -ErrorAction Continue
     }
     exit 1
 }

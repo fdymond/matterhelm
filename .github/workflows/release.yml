@@ -165,6 +165,102 @@ jobs:
             [Text.Encoding]::ASCII)
           Get-Content SHA256SUMS.txt
 
+      - name: Generate bridge runtime SBOM
+        working-directory: bridge
+        shell: pwsh
+        env:
+          TAG: ${{ steps.release-tag.outputs.tag }}
+        run: |
+          $output = "../matterhelm-$($env:TAG)-bridge.cdx.json"
+          npm sbom --sbom-format cyclonedx --sbom-type application --omit dev > $output
+          if ($LASTEXITCODE -ne 0) {
+            throw "npm sbom failed with exit code $LASTEXITCODE."
+          }
+
+      # Generate after both packages are complete so dist/_manifest can never
+      # enter the portable zip or installer; the finally block removes it even
+      # when generation or copying fails.
+      - name: Generate whole-distribution SBOM
+        shell: pwsh
+        env:
+          TAG: ${{ steps.release-tag.outputs.tag }}
+        run: |
+          $toolPath = Join-Path $env:RUNNER_TEMP 'sbom-tool-win-x64.exe'
+          $expectedHash = '625767b371b7fdd58f40f618b8a86da0247a33c89e419039c86b4edba1dad4b5'
+          $manifestDirectory = Join-Path $PWD 'dist/_manifest'
+          if (Test-Path -LiteralPath $manifestDirectory) {
+            throw "Unexpected pre-existing SBOM output at '$manifestDirectory'; packaged assets may be contaminated."
+          }
+          Invoke-WebRequest `
+            -Uri 'https://github.com/microsoft/sbom-tool/releases/download/v4.1.5/sbom-tool-win-x64.exe' `
+            -OutFile $toolPath
+          $actualHash = (Get-FileHash -LiteralPath $toolPath -Algorithm SHA256).Hash
+          if ($actualHash -ne $expectedHash) {
+            throw "sbom-tool 4.1.5 SHA-256 mismatch: expected $expectedHash, got $actualHash."
+          }
+          $version = $env:TAG.TrimStart('v')
+          try {
+            & $toolPath generate `
+              -b dist `
+              -bc app `
+              -pn MatterHelm `
+              -pv $version `
+              -ps 'MatterHelm contributors' `
+              -nsb 'https://github.com/fdymond/matterhelm'
+            if ($LASTEXITCODE -ne 0) {
+              throw "sbom-tool failed with exit code $LASTEXITCODE."
+            }
+            Copy-Item `
+              -LiteralPath 'dist/_manifest/spdx_2.2/manifest.spdx.json' `
+              -Destination "matterhelm-$($env:TAG).spdx.json"
+          } finally {
+            if (Test-Path -LiteralPath $manifestDirectory) {
+              Remove-Item -LiteralPath $manifestDirectory -Recurse -Force -ErrorAction Stop
+            }
+          }
+
+      - name: Verify generated SBOMs
+        shell: pwsh
+        env:
+          TAG: ${{ steps.release-tag.outputs.tag }}
+        run: |
+          $cycloneDxPath = "matterhelm-$($env:TAG)-bridge.cdx.json"
+          $spdxPath = "matterhelm-$($env:TAG).spdx.json"
+          foreach ($path in @($cycloneDxPath, $spdxPath)) {
+            $file = Get-Item -LiteralPath $path -ErrorAction Stop
+            if ($file.Length -le 0) {
+              throw "SBOM is empty: $path"
+            }
+          }
+          $cycloneDx = Get-Content -LiteralPath $cycloneDxPath -Raw | ConvertFrom-Json
+          if ($cycloneDx.bomFormat -ne 'CycloneDX') {
+            throw "Bridge SBOM has unexpected bomFormat '$($cycloneDx.bomFormat)'."
+          }
+          $spdx = Get-Content -LiteralPath $spdxPath -Raw | ConvertFrom-Json
+          if ($spdx.spdxVersion -ne 'SPDX-2.2') {
+            throw "Distribution SBOM has unexpected spdxVersion '$($spdx.spdxVersion)'."
+          }
+          Write-Host "Verified CycloneDX SBOM: $cycloneDxPath"
+          Write-Host "Verified SPDX 2.2 SBOM: $spdxPath"
+
+      - name: Attest bridge runtime SBOM
+        if: github.event_name == 'push'
+        uses: actions/attest-sbom@c604332985a26aa8cf1bdc465b92731239ec6b9e # v4.1.0
+        with:
+          subject-path: |
+            matterhelm-${{ steps.release-tag.outputs.tag }}-win-x64.zip
+            dist-installer/MatterHelm-Setup-*.exe
+          sbom-path: matterhelm-${{ steps.release-tag.outputs.tag }}-bridge.cdx.json
+
+      - name: Attest whole-distribution SBOM
+        if: github.event_name == 'push'
+        uses: actions/attest-sbom@c604332985a26aa8cf1bdc465b92731239ec6b9e # v4.1.0
+        with:
+          subject-path: |
+            matterhelm-${{ steps.release-tag.outputs.tag }}-win-x64.zip
+            dist-installer/MatterHelm-Setup-*.exe
+          sbom-path: matterhelm-${{ steps.release-tag.outputs.tag }}.spdx.json
+
       - name: Attest release build provenance
         if: github.event_name == 'push'
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
@@ -184,6 +280,8 @@ jobs:
             matterhelm-${{ steps.release-tag.outputs.tag }}-win-x64.zip
             dist-installer/MatterHelm-Setup-*.exe
             SHA256SUMS.txt
+            matterhelm-${{ steps.release-tag.outputs.tag }}-bridge.cdx.json
+            matterhelm-${{ steps.release-tag.outputs.tag }}.spdx.json
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
@@ -198,7 +296,9 @@ jobs:
           $expected = @(
             "MatterHelm-Setup-$version.exe",
             "matterhelm-$($env:TAG)-win-x64.zip",
-            "SHA256SUMS.txt"
+            "SHA256SUMS.txt",
+            "matterhelm-$($env:TAG)-bridge.cdx.json",
+            "matterhelm-$($env:TAG).spdx.json"
           )
           $release = gh release view $env:TAG --json isDraft,assets | ConvertFrom-Json
           if (-not $release.isDraft) {
@@ -241,12 +341,14 @@ jobs:
           if ($installer.Count -ne 1) {
             throw "Expected exactly one installer asset, found $($installer.Count)."
           }
-          $assets = @(
-            Get-Item -LiteralPath "matterhelm-$($env:TAG)-win-x64.zip",
-              'SHA256SUMS.txt'
-          ) + $installer
-          if ($assets.Count -ne 3) {
-            throw "Expected exactly three release candidate assets, found $($assets.Count)."
+          $assets = @(Get-Item -LiteralPath @(
+            "matterhelm-$($env:TAG)-win-x64.zip",
+            'SHA256SUMS.txt',
+            "matterhelm-$($env:TAG)-bridge.cdx.json",
+            "matterhelm-$($env:TAG).spdx.json"
+          )) + $installer
+          if ($assets.Count -ne 5) {
+            throw "Expected exactly five release candidate assets, found $($assets.Count)."
           }
           $empty = @($assets | Where-Object { $_.Length -le 0 } | ForEach-Object { $_.FullName })
           if ($empty.Count -ne 0) {
@@ -263,5 +365,7 @@ jobs:
             matterhelm-${{ steps.release-tag.outputs.tag }}-win-x64.zip
             dist-installer/MatterHelm-Setup-*.exe
             SHA256SUMS.txt
+            matterhelm-${{ steps.release-tag.outputs.tag }}-bridge.cdx.json
+            matterhelm-${{ steps.release-tag.outputs.tag }}.spdx.json
           retention-days: 14
           if-no-files-found: error

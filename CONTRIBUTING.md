@@ -182,6 +182,9 @@ update those pins when the release checklist identifies newer security patches.
 Before tagging, `gh workflow run release.yml --ref release/X.Y.Z` builds
 unattested candidate assets as a 14-day workflow artifact for hardware testing.
 The tag run rebuilds and attests the assets that it publishes.
+Both runs publish a CycloneDX bridge-runtime SBOM and an SPDX 2.2
+whole-distribution SBOM; tag runs bind both SBOMs to the installer and portable
+zip with GitHub attestations.
 
 A pushed `v*` tag is accepted only when the tag without its leading `v` exactly
 matches both `<Version>` in `app/MatterHelm/MatterHelm.csproj` and `version` in
