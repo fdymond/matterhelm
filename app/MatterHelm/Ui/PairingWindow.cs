@@ -479,21 +479,14 @@ public sealed class PairingWindow : Form
 
     private void SetCenteredBounds(Screen screen, Size size)
     {
-        Rectangle workingArea = screen.WorkingArea;
-        SetBounds(
-            workingArea.Left + ((workingArea.Width - size.Width) / 2),
-            workingArea.Top + ((workingArea.Height - size.Height) / 2),
-            size.Width,
-            size.Height,
-            BoundsSpecified.All);
+        Point location = WindowPlacement.CenterIn(screen.WorkingArea, size);
+        SetBounds(location.X, location.Y, size.Width, size.Height, BoundsSpecified.All);
     }
 
     private void SetClampedBounds(Screen screen, Size size)
     {
-        Rectangle workingArea = screen.WorkingArea;
-        int x = Math.Clamp(Left, workingArea.Left, Math.Max(workingArea.Left, workingArea.Right - size.Width));
-        int y = Math.Clamp(Top, workingArea.Top, Math.Max(workingArea.Top, workingArea.Bottom - size.Height));
-        SetBounds(x, y, size.Width, size.Height, BoundsSpecified.All);
+        Point location = WindowPlacement.ClampLocation(screen.WorkingArea, size, Location);
+        SetBounds(location.X, location.Y, size.Width, size.Height, BoundsSpecified.All);
     }
 
     private void ScheduleAutoClose()
@@ -630,15 +623,20 @@ public sealed class PairingWindow : Form
         if (_keepCentered && !_userPositioned && !_inMoveSizeLoop && (width != Width || height != Height))
         {
             Rectangle workingArea = Screen.FromRectangle(Bounds).WorkingArea;
-            x = workingArea.Left + ((workingArea.Width - width) / 2);
-            y = workingArea.Top + ((workingArea.Height - height) / 2);
+            Point location = WindowPlacement.CenterIn(workingArea, new Size(width, height));
+            x = location.X;
+            y = location.Y;
             specified |= BoundsSpecified.Location;
         }
         else if (_userPositioned && !_inMoveSizeLoop)
         {
             Rectangle workingArea = Screen.FromRectangle(Bounds).WorkingArea;
-            x = Math.Clamp(x, workingArea.Left, Math.Max(workingArea.Left, workingArea.Right - width));
-            y = Math.Clamp(y, workingArea.Top, Math.Max(workingArea.Top, workingArea.Bottom - height));
+            Point location = WindowPlacement.ClampLocation(
+                workingArea,
+                new Size(width, height),
+                new Point(x, y));
+            x = location.X;
+            y = location.Y;
             specified |= BoundsSpecified.Location;
         }
 
