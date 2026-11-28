@@ -51,6 +51,7 @@ public sealed record SupervisorOptions
 public sealed class SidecarSupervisor : IDisposable
 {
     private const double JitterFraction = 0.25;
+    private const string MatterEndpointValidationVariable = "MATTER_ENDPOINT_VALIDATION";
 
     private readonly SidecarSpec _spec;
     private readonly int _ipcPort;
@@ -320,6 +321,23 @@ public sealed class SidecarSupervisor : IDisposable
         // The sidecar owns its Node/V8 policy. Inherited NODE_OPTIONS could
         // inject code, enable an inspector, or override measured heap limits.
         startInfo.Environment.Remove("NODE_OPTIONS");
+        // matter.js snapshots every MATTER_* variable and loads its global
+        // config file at import. Isolate the child from unrelated matter.js
+        // tools while retaining the one BLUEPRINT §2.3 troubleshooting
+        // pass-through. Never log the removed names or values.
+        string[] inheritedMatterVariables = startInfo.Environment.Keys
+            .Where(key =>
+                key.StartsWith("MATTER_", StringComparison.OrdinalIgnoreCase)
+                && !key.Equals(MatterEndpointValidationVariable, StringComparison.OrdinalIgnoreCase))
+            .ToArray();
+        foreach (string key in inheritedMatterVariables)
+        {
+            startInfo.Environment.Remove(key);
+        }
+
+        string matterConfigRoot = Path.Combine(_storageDir, "matterjs-config");
+        startInfo.Environment["MATTER_PATH_ROOT"] = matterConfigRoot;
+        startInfo.Environment["MATTER_PATH_CONFIG"] = Path.Combine(matterConfigRoot, "config.json");
 
         var child = new Process { StartInfo = startInfo, EnableRaisingEvents = true };
         child.Exited += (_, _) => OnChildExited(child);

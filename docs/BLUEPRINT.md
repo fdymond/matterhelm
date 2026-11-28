@@ -222,13 +222,22 @@ implement the same names):
 | `HTPC_BRIDGE_MATTER_LOG_FACILITIES` | JSON map matter.js facility→level for targeted debug (e.g. `{"MdnsServer":"debug"}`); malformed, above 8192 characters, or more than 64 facilities = fatal | unset |
 | `HTPC_BRIDGE_DISABLE_MDNS_SCOPEID_WORKAROUND` | diagnostic-only ADR-010 comparison toggle; `1` disables the Windows mDNS scope-id workaround, `0` enables it; other values are fatal | `0` |
 | `MATTER_ENDPOINT_VALIDATION` | inherited matter.js endpoint validation mode (exact lowercase `off`, `warn`, or `strict`); an empty or other invalid inherited value is warned and the effective matter.js mode is forced to `warn` so node creation remains available | `warn` |
+| `MATTER_PATH_ROOT` | supervisor-owned matter.js file root, isolated from other matter.js tools | `<HTPC_BRIDGE_STORAGE_DIR>\matterjs-config` |
+| `MATTER_PATH_CONFIG` | supervisor-owned matter.js global config location; normally absent, which matter.js accepts | `<MATTER_PATH_ROOT>\config.json` |
 
-The supervisor inherits the parent process environment, so the two matter-log
-variables and `MATTER_ENDPOINT_VALIDATION` can also be set machine/user-wide
-for troubleshooting without any app changes. The sidecar writes the validated
-endpoint mode into matter.js's process-global variable snapshot before node
-creation; invalid values cannot survive the library's import-time environment
-capture and crash-loop the sidecar.
+The supervisor inherits the parent process environment but removes every
+inherited `MATTER_*` variable except the documented pass-through
+`MATTER_ENDPOINT_VALIDATION`, then supplies `MATTER_PATH_ROOT` and
+`MATTER_PATH_CONFIG` itself. This prevents another matter.js tool's variables
+or `%APPDATA%\matter\config.json` from affecting the sidecar. The two
+`HTPC_BRIDGE_MATTER_LOG_*` variables and `MATTER_ENDPOINT_VALIDATION` can still
+be set machine/user-wide for troubleshooting without app changes. `path.root`
+also supplies matter.js defaults for storage and the config file, but the adapter
+sets `storage.path` explicitly from `HTPC_BRIDGE_STORAGE_DIR`, so the redirect
+cannot move fabric storage. The sidecar writes the validated endpoint mode into
+matter.js's process-global variable snapshot before node creation; invalid
+values cannot survive the library's import-time environment capture and
+crash-loop the sidecar.
 
 The tray's `config.json` is bounded to 1 MiB, 64 custom commands, 64 characters
 per endpoint/bridge name, 2048 characters of launch arguments, and 128

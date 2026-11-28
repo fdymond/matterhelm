@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using MatterHelm.Sidecar;
 using Xunit;
 
@@ -179,6 +180,59 @@ public static class SidecarSupervisorTests
                 Assert.True(
                     capture.Contains("INFO", "NODE_OPTIONS_PRESENT=false"),
                     "NODE_OPTIONS must not reach the sidecar process");
+                supervisor.Stop();
+            }
+        }
+
+        [Fact]
+        public async Task SpawnIsolatesMatterEnvironmentAndRedirectsGlobalConfig()
+        {
+            string node = TestSupport.RequireNodeExe();
+            var capture = new TestSupport.LogCapture();
+            string storageDir = Path.Combine(Path.GetTempPath(), $"matterhelm-supervisor-{Guid.NewGuid():N}");
+            string expectedRoot = Path.Combine(storageDir, "matterjs-config");
+            string expectedConfig = Path.Combine(expectedRoot, "config.json");
+            const string script =
+                "console.log(JSON.stringify({" +
+                "foo:Object.hasOwn(process.env,'MATTER_FOO')," +
+                "endpoint:Object.hasOwn(process.env,'MATTER_ENDPOINT')," +
+                "storage:Object.hasOwn(process.env,'MATTER_STORAGE')," +
+                "validation:process.env.MATTER_ENDPOINT_VALIDATION," +
+                "rootMatches:process.env.MATTER_PATH_ROOT===process.env.TEST_EXPECTED_ROOT," +
+                "configMatches:process.env.MATTER_PATH_CONFIG===process.env.TEST_EXPECTED_CONFIG}));" +
+                "setInterval(() => {}, 1000);";
+            using (var supervisor = new SidecarSupervisor(
+                new SidecarSpec(node, ["-e", script], Path.GetTempPath()),
+                ipcPort: 41234,
+                storageDir: storageDir,
+                options: new SupervisorOptions { StopGraceMs = 250 },
+                log: capture.Sink,
+                extraEnv: new Dictionary<string, string>
+                {
+                    ["MATTER_FOO"] = "must-not-reach-sidecar",
+                    ["MATTER_ENDPOINT"] = "must-not-reach-sidecar",
+                    ["MATTER_STORAGE"] = "must-not-reach-sidecar",
+                    ["MATTER_ENDPOINT_VALIDATION"] = "strict",
+                    // Compared inside the child, so paths need no JSON escaping
+                    // (a non-ASCII or punctuated %TEMP% would otherwise differ).
+                    ["TEST_EXPECTED_ROOT"] = expectedRoot,
+                    ["TEST_EXPECTED_CONFIG"] = expectedConfig,
+                }))
+            {
+                supervisor.Start();
+                await TestSupport.WaitUntilAsync(
+                    () => capture.ContainsMessage("\"validation\":\"strict\""),
+                    ChildWaitTimeout,
+                    "child to report its isolated matter.js environment");
+
+                Assert.True(
+                    capture.Contains(
+                        "INFO",
+                        "sidecar: {\"foo\":false,\"endpoint\":false,\"storage\":false,\"validation\":\"strict\",\"rootMatches\":true,\"configMatches\":true}"),
+                    "child environment did not match the documented MATTER_* isolation contract");
+                Assert.False(
+                    capture.ContainsMessage("must-not-reach-sidecar"),
+                    "scrubbed MATTER_* values must never be logged");
                 supervisor.Stop();
             }
         }
