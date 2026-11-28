@@ -76,6 +76,7 @@ vi.mock("@matter/main", () => {
     Environment: {
       default: {
         vars: {
+          vars: {},
           set: (key: string, value: unknown) => seam.environmentVariables.set(key, value),
         },
       },
@@ -211,6 +212,7 @@ vi.mock("@matter/main/endpoints/aggregator", () => ({
 vi.mock("@matter/nodejs", () => ({
   // Deliberately lacks every ADR-010 symbol: diagnostic disable must skip
   // compatibility assertion and patch installation entirely.
+  NodeJsEnvironment: vi.fn(),
   NodeJsNetwork: function NodeJsNetwork(): undefined {
     return undefined;
   },

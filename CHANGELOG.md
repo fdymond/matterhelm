@@ -55,6 +55,10 @@ ADR (see `docs/ENGINEERING-STANDARDS.md`).
 
 ### Fixed
 
+- Isolated the sidecar from matter.js process-global configuration: the tray
+  redirects the global config file under its storage directory, scrubs
+  undocumented inherited `MATTER_*` variables, and the adapter repairs scalar
+  environment roots before applying its explicit runtime settings.
 - Restored the Node 26 SEA to the ADR-007 memory budget by embedding
   `--max-semi-space-size=8` and disabling SEA execution-argument extension.
   The tray also removes inherited `NODE_OPTIONS` before starting either

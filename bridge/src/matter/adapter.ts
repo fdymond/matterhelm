@@ -43,7 +43,7 @@ import {
 } from "@matter/main/devices/on-off-plug-in-unit";
 import { SpeakerDevice } from "@matter/main/devices/speaker";
 import { AggregatorEndpoint } from "@matter/main/endpoints/aggregator";
-import { NodeJsNetwork } from "@matter/nodejs";
+import { NodeJsEnvironment, NodeJsNetwork } from "@matter/nodejs";
 
 import { makeMatterLogWriter, wireSessionObservability } from "./diagnostics.js";
 import type { DiagnosticsLogger, MatterLogLevel } from "./diagnostics.js";
@@ -285,6 +285,33 @@ const PlugEndpointType = OnOffPlugInUnitDevice.with(
  * doc. Claimed by {@link MatterNode.create}, released by {@link MatterNode.close}.
  */
 let environmentClaimed = false;
+
+/** @internal Real matter.js import-loader seam for the config-isolation integration test. */
+export function loadNodeJsEnvironmentForTest(): void {
+  NodeJsEnvironment();
+}
+
+/**
+ * Discards scalar MATTER_ENDPOINT/STORAGE/RUNTIME/MDNS import snapshots so our
+ * nested writes cannot fail when the bridge is launched without the tray.
+ */
+function repairScalarEnvironmentRoots(logger: DiagnosticsLogger | undefined): void {
+  const repaired: string[] = [];
+  const variables = Environment.default.vars.vars;
+  for (const root of ["endpoint", "storage", "runtime", "mdns"] as const) {
+    const value = variables[root];
+    if (value !== undefined && (typeof value !== "object" || Array.isArray(value))) {
+      variables[root] = {};
+      repaired.push(root);
+    }
+  }
+  if (repaired.length > 0) {
+    logger?.warn(
+      { evt: "matter.environment.scalar-roots", roots: repaired },
+      "discarded invalid scalar matter.js environment roots",
+    );
+  }
+}
 
 /**
  * Applies the ADR-006 §1 logging configuration to matter.js's process-global
@@ -571,6 +598,7 @@ export class MatterNode {
           "so only one node per process is supported; close() the existing node first",
       );
     }
+    repairScalarEnvironmentRoots(options.logger);
     // Before ServerNode.create so storage/network boot logs already flow
     // through the pino destination (ADR-006 §1).
     configureMatterLogging(options);
