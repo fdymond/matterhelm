@@ -17,6 +17,8 @@ ADR (see `docs/ENGINEERING-STANDARDS.md`).
   scope-id empirical matrix.
 - Property-based tests for the C# protocol parser (FsCheck), an STA harness
   for WinForms tests, and direct tests of the CoreAudio volume boundary.
+- Property-based tests for the TypeScript protocol parser with fast-check,
+  completing reproducible fuzz coverage on both sides of the IPC contract.
 - Published the [code signing policy](docs/code-signing-policy.md) ahead of
   SignPath Foundation signing.
 - Contributor tooling: app tests and acceptance demos run headless on a
