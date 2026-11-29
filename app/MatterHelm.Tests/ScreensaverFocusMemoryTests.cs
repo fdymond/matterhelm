@@ -298,6 +298,106 @@ public sealed class ScreensaverFocusMemoryTests
     }
 
     [Fact]
+    public void RefusedRestoreRoutesFollowingMediaVerbToTheCapturedLiveWindow()
+    {
+        var native = new FakeForegroundWindowNative { ActivationDefaultResult = false };
+        var memory = new ScreensaverFocusMemory(native, (_, _) => { }, new FakeFocusRestoreDelay());
+        Assert.True(memory.Capture());
+        native.ForegroundWindow = 0x222;
+        var sender = new RecordingForegroundSender(
+            new ForegroundMediaTarget(0x222, new MediaAppIdentity(456, "steamwebhelper.exe", null)));
+
+        using (MediaKeys.BeginMacroRouteScope())
+        {
+            Assert.False(memory.Restore());
+            ActionExecutionResult result = RoutePlay(sender);
+
+            Assert.True(result.Ok, result.Error);
+        }
+
+        Assert.Equal(0, sender.GetTargetCalls);
+        Assert.Equal([(nint)0x111], sender.SentTargets.Select(target => target.WindowHandle));
+        Assert.Equal(123u, Assert.Single(sender.SentTargets).Identity.ProcessId);
+    }
+
+    [Fact]
+    public void GoneCapturedProcessMakesTheFollowingMediaVerbFailWithoutDelivery()
+    {
+        var native = new FakeForegroundWindowNative();
+        var memory = new ScreensaverFocusMemory(native, (_, _) => { });
+        Assert.True(memory.Capture());
+        native.IsWindowResult = false;
+        var sender = new RecordingForegroundSender(
+            new ForegroundMediaTarget(0x222, new MediaAppIdentity(456, "steamwebhelper.exe", null)));
+
+        ActionExecutionResult result;
+        using (MediaKeys.BeginMacroRouteScope())
+        {
+            Assert.False(memory.Restore());
+            result = RoutePlay(sender);
+        }
+
+        Assert.False(result.Ok);
+        Assert.Contains("captured screensaver focus target is unavailable", result.Error, StringComparison.Ordinal);
+        Assert.Equal(0, sender.GetTargetCalls);
+        Assert.Empty(sender.SentTargets);
+    }
+
+    [Fact]
+    public void SuccessfulRestoreLeavesTheNormalForegroundMediaRouteUnchanged()
+    {
+        var native = new FakeForegroundWindowNative();
+        var memory = new ScreensaverFocusMemory(native, (_, _) => { });
+        Assert.True(memory.Capture());
+        var current = new ForegroundMediaTarget(
+            0x222,
+            new MediaAppIdentity(456, "steamwebhelper.exe", null));
+        var sender = new RecordingForegroundSender(current);
+
+        using (MediaKeys.BeginMacroRouteScope())
+        {
+            Assert.True(memory.Restore());
+            ActionExecutionResult result = RoutePlay(sender);
+            Assert.True(result.Ok, result.Error);
+        }
+
+        Assert.Equal(1, sender.GetTargetCalls);
+        Assert.Equal(current, Assert.Single(sender.SentTargets));
+    }
+
+    [Fact]
+    public void LaterSuccessfulRestoreClearsAPendingCapturedTargetRouteInTheSameMacro()
+    {
+        var native = new FakeForegroundWindowNative { ActivationDefaultResult = false };
+        var memory = new ScreensaverFocusMemory(native, (_, _) => { }, new FakeFocusRestoreDelay());
+        var current = new ForegroundMediaTarget(
+            0x333,
+            new MediaAppIdentity(789, "current-player.exe", null));
+        var sender = new RecordingForegroundSender(current);
+
+        using (MediaKeys.BeginMacroRouteScope())
+        {
+            Assert.True(memory.Capture());
+            native.ForegroundWindow = 0x222;
+            Assert.False(memory.Restore());
+
+            native.Window = 0x444;
+            native.ForegroundWindow = native.Window;
+            native.ProcessId = 444;
+            native.ProcessName = "restored-player";
+            native.ActivationDefaultResult = true;
+            Assert.True(memory.Capture());
+            Assert.True(memory.Restore());
+
+            ActionExecutionResult result = RoutePlay(sender);
+            Assert.True(result.Ok, result.Error);
+        }
+
+        Assert.Equal(1, sender.GetTargetCalls);
+        Assert.Equal(current, Assert.Single(sender.SentTargets));
+    }
+
+    [Fact]
     public void SecondStartReplacesTheFirstCapturedWindow()
     {
         var native = new FakeForegroundWindowNative();
@@ -414,6 +514,74 @@ public sealed class ScreensaverFocusMemoryTests
         Assert.False(memory.HasCapture);
         Assert.Contains(logs, entry => entry.Level == "WARN"
             && entry.Message.Contains("capture skipped", StringComparison.Ordinal));
+    }
+
+    private static ActionExecutionResult RoutePlay(IForegroundMediaCommandSender sender) =>
+        MediaKeys.RouteDetailedForTest(
+            ForegroundMediaCommand.Play,
+            new NoSessionController(),
+            sender,
+            new CompletedMediaDelay(),
+            new NoRepeatGuard(),
+            (_, _) => { });
+
+    private sealed class RecordingForegroundSender(ForegroundMediaTarget current) : IForegroundMediaCommandSender
+    {
+        internal int GetTargetCalls { get; private set; }
+
+        internal List<ForegroundMediaTarget> SentTargets { get; } = [];
+
+        public ForegroundMediaTarget? GetTarget()
+        {
+            GetTargetCalls++;
+            return current;
+        }
+
+        public bool IsTargetAlive(ForegroundMediaTarget target) => true;
+
+        public ForegroundCommandDelivery Send(ForegroundMediaTarget target, ForegroundMediaCommand command)
+        {
+            SentTargets.Add(target);
+            return ForegroundCommandDelivery.DeliveredUnhandled;
+        }
+    }
+
+    private sealed class NoSessionController : IMediaSessionController
+    {
+        public Task<MediaSessionSnapshot> GetCurrentSessionAsync(
+            TimeSpan timeout,
+            CancellationToken cancellationToken) =>
+            Task.FromResult(MediaSessionSnapshot.NoSession);
+
+        public Task<MediaSessionActionResult> TryPlayAsync(
+            string expectedSourceAppUserModelId,
+            TimeSpan timeout,
+            CancellationToken cancellationToken) =>
+            Task.FromResult(MediaSessionActionResult.Rejected);
+
+        public Task<MediaSessionActionResult> TryPauseAsync(
+            string expectedSourceAppUserModelId,
+            TimeSpan timeout,
+            CancellationToken cancellationToken) =>
+            Task.FromResult(MediaSessionActionResult.Rejected);
+    }
+
+    private sealed class CompletedMediaDelay : IMediaVerificationDelay
+    {
+        public Task WaitAsync(TimeSpan delay, CancellationToken cancellationToken) => Task.CompletedTask;
+    }
+
+    private sealed class NoRepeatGuard : IUnverifiableMediaRepeatGuard
+    {
+        public bool ShouldSuppress(ForegroundMediaCommand command, MediaAppIdentity target, TimeSpan window) => false;
+
+        public void Record(ForegroundMediaCommand command, MediaAppIdentity target)
+        {
+        }
+
+        public void Reset()
+        {
+        }
     }
 
     private sealed class FakeForegroundWindowNative : IForegroundWindowNative

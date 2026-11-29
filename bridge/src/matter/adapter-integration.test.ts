@@ -12,7 +12,12 @@ const inheritedEndpointValidation = vi.hoisted(() => {
   return { original };
 });
 
-import { MatterNode } from "./adapter.js";
+import {
+  MATTERHELM_SOFTWARE_VERSION,
+  MATTERHELM_SOFTWARE_VERSION_STRING,
+  MatterNode,
+  matterSoftwareVersion,
+} from "./adapter.js";
 import type { BridgedDeviceInfo, MatterNodeOptions } from "./adapter.js";
 
 const BRIDGED_NODE = 0x13;
@@ -93,6 +98,28 @@ afterAll(() => {
 });
 
 describe("matter.js 0.18 adapter integration", { concurrent: false }, () => {
+  it("reports release BasicInformation versions without matter.js development warnings", async () => {
+    const packageSource = await readFile(new URL("../../package.json", import.meta.url), "utf8");
+    const packageVersion = (JSON.parse(packageSource) as { version: string }).version;
+    expect(MATTERHELM_SOFTWARE_VERSION_STRING).toBe(packageVersion);
+    expect(MATTERHELM_SOFTWARE_VERSION).toBe(matterSoftwareVersion(packageVersion));
+
+    const node = await createNode(await temporaryStorage());
+
+    expect(node.basicInformationVersions).toEqual({
+      hardwareVersion: 1,
+      hardwareVersionString: "1",
+      softwareVersion: MATTERHELM_SOFTWARE_VERSION,
+      softwareVersionString: MATTERHELM_SOFTWARE_VERSION_STRING,
+    });
+    expect(
+      logger.warn.mock.calls.some((call) =>
+        call.some((value) => String(value).includes("development values")),
+      ),
+    ).toBe(false);
+    await closeNode(node);
+  });
+
   it("replaces an invalid import-time endpoint-validation snapshot before node creation", async () => {
     expect(process.env.MATTER_ENDPOINT_VALIDATION).toBe("WARN");
     try {

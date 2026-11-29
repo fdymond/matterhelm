@@ -10,6 +10,7 @@ namespace MatterHelm.Actions;
 /// </summary>
 internal static partial class NativeInput
 {
+    private const int ErrorAccessDenied = 5;
     public const uint InputMouse = 0;
     public const uint InputKeyboard = 1;
     public const uint KeyEventFExtendedKey = 0x0001;
@@ -70,10 +71,19 @@ internal static partial class NativeInput
         uint sent = SendInput((uint)inputs.Length, inputs, Marshal.SizeOf<Input>());
         if (sent != inputs.Length)
         {
-            Log.Error($"SendInput ({description}) injected {sent}/{inputs.Length} events (Win32 error {Marshal.GetLastWin32Error()}).");
+            Log.Error(DescribeFailure(description, sent, inputs.Length, Marshal.GetLastWin32Error()));
             return false;
         }
 
         return true;
+    }
+
+    /// <summary>Formats a SendInput failure without invoking native input (the test seam).</summary>
+    internal static string DescribeFailure(string description, uint sent, int requested, int win32Error)
+    {
+        string message = $"SendInput ({description}) injected {sent}/{requested} events (Win32 error {win32Error}).";
+        return sent == 0 && win32Error == ErrorAccessDenied
+            ? message + " The foreground window likely runs elevated; Windows UIPI prevents unelevated MatterHelm from sending keys to it."
+            : message;
     }
 }

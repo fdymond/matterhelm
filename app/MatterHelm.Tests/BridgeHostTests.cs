@@ -852,6 +852,43 @@ public static class BridgeHostTests
                 // A failed volume action degrades to the plain error pill (no bar).
                 Assert.Contains(new OverlayContent("Google Home → volume 25 %", "failed", true), _overlay);
             }
+
+            Assert.Single(
+                _log.Snapshot(),
+                entry => entry.Level == "WARN"
+                    && entry.Message.Contains("action 'volume 25 %' failed", StringComparison.Ordinal));
+            Assert.DoesNotContain(
+                _log.Snapshot(),
+                entry => entry.Level == "ERROR"
+                    && entry.Message.Contains("action 'volume 25 %'", StringComparison.Ordinal));
+        }
+
+        [Fact]
+        public async Task ThrowingExecutorLogsOneErrorWithoutGenericWarnOrExceptionTextInAck()
+        {
+            _executor.ExecuteHandler = (_, _) => throw new InvalidOperationException("private executor detail");
+            using var host = CreateHost(NodeClientSpec(
+                $$"""{"v":5,"type":"action","id":"{{ActionId}}","name":"setVolume","value":25}"""));
+            host.SetEnabled(true);
+
+            await TestSupport.WaitUntilAsync(
+                () => _log.ContainsMessage(
+                    $$"""recv {"v":5,"type":"ack","id":"{{ActionId}}","ok":false,"error":"action failed: volume 25 %"}"""),
+                TimeSpan.FromSeconds(10),
+                "stub to receive the generic fail ack");
+
+            Assert.Single(
+                _log.Snapshot(),
+                entry => entry.Level == "ERROR"
+                    && entry.Message == "bridge: action 'volume 25 %' threw: private executor detail");
+            Assert.DoesNotContain(
+                _log.Snapshot(),
+                entry => entry.Level == "WARN"
+                    && entry.Message.Contains("action 'volume 25 %' failed", StringComparison.Ordinal));
+            Assert.DoesNotContain(
+                _log.Snapshot(),
+                entry => entry.Message.Contains("recv ", StringComparison.Ordinal)
+                    && entry.Message.Contains("private executor detail", StringComparison.Ordinal));
         }
 
         [Fact]
@@ -1393,6 +1430,79 @@ public static class BridgeHostTests
         }
 
         [Fact]
+        public async Task DelayBearingMacroKeepsCapturedRouteWhileConcurrentFrameUsesForeground()
+        {
+            _config.Current.Commands.Custom =
+            [
+                new CustomCommandConfig
+                {
+                    Key = "resume-macro",
+                    Name = "Resume Macro",
+                    Action = new SequenceActionConfig
+                    {
+                        Steps =
+                        [
+                            new SystemActionConfig { Command = SystemCommandName.StopScreenSaver },
+                            new DelayActionConfig { Ms = 250 },
+                            new MediaKeyActionConfig { KeyName = MediaKeyName.Play },
+                        ],
+                    },
+                },
+            ];
+            var captured = new ForegroundMediaTarget(
+                0x111,
+                new MediaAppIdentity(111, "captured-player.exe", null));
+            var foreground = new ForegroundMediaTarget(
+                0x222,
+                new MediaAppIdentity(222, "foreground-player.exe", null));
+            var sender = new MacroRoutingForegroundSender(foreground);
+            using var stopSeen = new ManualResetEventSlim();
+            _executor.ExecuteHandler = (name, _) =>
+            {
+                if (name == "stopScreenSaver")
+                {
+                    MediaKeys.RememberScreensaverRestoreFailure(captured, "Windows refused foreground activation");
+                    stopSeen.Set();
+                    return true;
+                }
+
+                if (name is "play" or "mediaPlay")
+                {
+                    return MediaKeys.RouteDetailedForTest(
+                        ForegroundMediaCommand.Play,
+                        new MacroRoutingNoSessionController(),
+                        sender,
+                        new MacroRoutingCompletedDelay(),
+                        new MacroRoutingNoRepeatGuard(),
+                        (_, _) => { }).Ok;
+                }
+
+                return true;
+            };
+            using var dispatcher = new BridgeActionDispatcher(
+                _config,
+                _executor,
+                overlaySink: null,
+                _log.Sink);
+            dispatcher.BeginMacroSession();
+
+            BridgeActionResult started = dispatcher.ExecuteFrame(
+                new CustomActionFrame(Guid.NewGuid(), "resume-macro", On: true));
+            Assert.True(started.Ok, started.Error);
+            Assert.True(stopSeen.Wait(TimeSpan.FromSeconds(5)), "macro did not reach screensaverOff step");
+
+            BridgeActionResult concurrent = dispatcher.ExecuteFrame(
+                new BareActionFrame(Guid.NewGuid(), BareActionName.Play));
+            Assert.True(concurrent.Ok, concurrent.Error);
+            await TestSupport.WaitUntilAsync(
+                () => dispatcher.RunningMacroCount == 0,
+                TimeSpan.FromSeconds(5),
+                "captured-route macro to finish");
+
+            Assert.Equal([foreground, captured], sender.SentTargets);
+        }
+
+        [Fact]
         public async Task DisposingCancelsAndDrainsTrackedDelayBearingMacros()
         {
             _config.Current.Commands.Custom =
@@ -1518,7 +1628,7 @@ public static class BridgeHostTests
         }
 
         [Fact]
-        public void DelayBearingMacroIsSingleFlightPerCustomCommand()
+        public void DelayBearingMacroDuplicateIsAnIdempotentLoggedNoOp()
         {
             _config.Current.Commands.Custom =
             [
@@ -1541,8 +1651,9 @@ public static class BridgeHostTests
                 new CustomActionFrame(Guid.NewGuid(), "single-flight", On: true));
 
             Assert.True(firstOk, firstError);
-            Assert.False(secondOk);
-            Assert.Contains("already running", secondError, StringComparison.Ordinal);
+            Assert.True(secondOk, secondError);
+            Assert.Null(secondError);
+            Assert.True(_log.Contains("INFO", "duplicate custom command 'single-flight' suppressed"));
             Assert.Equal(1, host.RunningMacroCount);
         }
 
@@ -1802,6 +1913,76 @@ public static class BridgeHostTests
                 () => counters.Count("ipc_client_disconnects") >= 1,
                 TimeSpan.FromSeconds(10),
                 "the disconnect counter to increment");
+        }
+
+        [Fact]
+        public async Task DuplicateRunningMacroGetsOkAckNoFailureMetricInfoLogAndNoFailurePill()
+        {
+            const string DuplicateId = "123e4567-e89b-12d3-a456-426614174001";
+            _config.Current.Commands.Custom =
+            [
+                new CustomCommandConfig
+                {
+                    Key = "pc-pause",
+                    Name = "PC Pause",
+                    Action = new SequenceActionConfig
+                    {
+                        Steps = [new DelayActionConfig { Ms = 10_000 }],
+                    },
+                },
+            ];
+            using var counters = new CounterCapture();
+            using var host = CreateHost(NodeClientSpec(
+                $$"""{"v":5,"type":"action","id":"{{ActionId}}","name":"custom","key":"pc-pause","on":true}""",
+                $$"""{"v":5,"type":"action","id":"{{DuplicateId}}","name":"custom","key":"pc-pause","on":true}"""));
+            host.SetEnabled(true);
+
+            await TestSupport.WaitUntilAsync(
+                () => _log.ContainsMessage($$"""recv {"v":5,"type":"ack","id":"{{DuplicateId}}","ok":true}"""),
+                TimeSpan.FromSeconds(10),
+                "the duplicate macro activation to receive an ok ack");
+            await TestSupport.WaitUntilAsync(
+                () => counters.Count("duplicate_actions_suppressed") >= 1,
+                TimeSpan.FromSeconds(10),
+                "the duplicate-suppression metric to increment");
+
+            Assert.Equal(0, counters.Count("actions_failed"));
+            Assert.True(_log.Contains("INFO", "duplicate custom command 'pc-pause' suppressed"));
+            Assert.DoesNotContain(_overlay, content => content.IsError);
+            Assert.Equal(1, host.RunningMacroCount);
+        }
+
+        [Fact]
+        public async Task MacroCapacityOverflowGetsFailAckAndOneWarnWithIntentAndReason()
+        {
+            _config.Current.Commands.Custom = [.. Enumerable.Range(0, BridgeActionDispatcher.MaxConcurrentMacros + 1)
+                .Select(index => new CustomCommandConfig
+                {
+                    Key = $"macro-{index}",
+                    Name = $"Macro {index}",
+                    Action = new SequenceActionConfig
+                    {
+                        Steps = [new DelayActionConfig { Ms = 10_000 }],
+                    },
+                })];
+            string[] ids = [.. Enumerable.Range(0, BridgeActionDispatcher.MaxConcurrentMacros + 1)
+                .Select(index => $"123e4567-e89b-12d3-a456-{index + 1:000000000000}")];
+            string[] frames = [.. ids.Select((id, index) =>
+                $$"""{"v":5,"type":"action","id":"{{id}}","name":"custom","key":"macro-{{index}}","on":true}""")];
+            using var host = CreateHost(NodeClientSpec(frames));
+            host.SetEnabled(true);
+
+            string overflowId = ids[^1];
+            await TestSupport.WaitUntilAsync(
+                () => _log.ContainsMessage($$"""recv {"v":5,"type":"ack","id":"{{overflowId}}","ok":false,"error":"macro capacity reached (8 concurrent delay-bearing macros)"}"""),
+                TimeSpan.FromSeconds(10),
+                "the capacity overflow to receive a fail ack");
+
+            (string Level, string Message) warning = Assert.Single(
+                _log.Snapshot(),
+                entry => entry.Level == "WARN"
+                    && entry.Message.Contains("action 'Macro 8' failed", StringComparison.Ordinal));
+            Assert.Contains("macro capacity reached", warning.Message, StringComparison.Ordinal);
         }
 
         [Fact]
@@ -2126,6 +2307,8 @@ public static class BridgeHostTests
 
             public ActionExecutionResult? NextDetailedResult { get; set; }
 
+            public Func<string, object?, bool>? ExecuteHandler { get; set; }
+
             public VolumeState State { get; set; } = new(55, false);
 
             public int ReleaseDisplayKeepAwakeCalls => Volatile.Read(ref _releaseDisplayKeepAwakeCalls);
@@ -2167,7 +2350,7 @@ public static class BridgeHostTests
                     }
                 }
 
-                return NextResult;
+                return ExecuteHandler?.Invoke(name, value) ?? NextResult;
             }
 
             public ActionExecutionResult ExecuteDetailed(string name, object? value = null)
@@ -2198,6 +2381,80 @@ public static class BridgeHostTests
             public void RaiseVolumeChanged(VolumeState state) => VolumeChanged?.Invoke(this, state);
 
             public void Dispose()
+            {
+            }
+        }
+
+        private sealed class MacroRoutingForegroundSender(ForegroundMediaTarget current) : IForegroundMediaCommandSender
+        {
+            private readonly Lock _gate = new();
+            private readonly List<ForegroundMediaTarget> _sentTargets = [];
+
+            internal IReadOnlyList<ForegroundMediaTarget> SentTargets
+            {
+                get
+                {
+                    lock (_gate)
+                    {
+                        return [.. _sentTargets];
+                    }
+                }
+            }
+
+            public ForegroundMediaTarget? GetTarget() => current;
+
+            public bool IsTargetAlive(ForegroundMediaTarget target) => true;
+
+            public ForegroundCommandDelivery Send(
+                ForegroundMediaTarget target,
+                ForegroundMediaCommand command)
+            {
+                lock (_gate)
+                {
+                    _sentTargets.Add(target);
+                }
+
+                return ForegroundCommandDelivery.DeliveredUnhandled;
+            }
+        }
+
+        private sealed class MacroRoutingNoSessionController : IMediaSessionController
+        {
+            public Task<MediaSessionSnapshot> GetCurrentSessionAsync(
+                TimeSpan timeout,
+                CancellationToken cancellationToken) =>
+                Task.FromResult(MediaSessionSnapshot.NoSession);
+
+            public Task<MediaSessionActionResult> TryPlayAsync(
+                string expectedSourceAppUserModelId,
+                TimeSpan timeout,
+                CancellationToken cancellationToken) =>
+                Task.FromResult(MediaSessionActionResult.Rejected);
+
+            public Task<MediaSessionActionResult> TryPauseAsync(
+                string expectedSourceAppUserModelId,
+                TimeSpan timeout,
+                CancellationToken cancellationToken) =>
+                Task.FromResult(MediaSessionActionResult.Rejected);
+        }
+
+        private sealed class MacroRoutingCompletedDelay : IMediaVerificationDelay
+        {
+            public Task WaitAsync(TimeSpan delay, CancellationToken cancellationToken) => Task.CompletedTask;
+        }
+
+        private sealed class MacroRoutingNoRepeatGuard : IUnverifiableMediaRepeatGuard
+        {
+            public bool ShouldSuppress(
+                ForegroundMediaCommand command,
+                MediaAppIdentity target,
+                TimeSpan window) => false;
+
+            public void Record(ForegroundMediaCommand command, MediaAppIdentity target)
+            {
+            }
+
+            public void Reset()
             {
             }
         }

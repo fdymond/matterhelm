@@ -5,9 +5,25 @@ import { describe, expect, it } from "vitest";
 import {
   assertWindowsMdnsScopeIdWorkaroundCompatibility,
   installWindowsMdnsScopeIdWorkaround,
+  matterSoftwareVersion,
   resolveFriendlyNetworkInterfaceName,
   type NetworkInterfaceTable,
 } from "./adapter.js";
+
+describe("matterSoftwareVersion", () => {
+  it("encodes semantic versions monotonically into uint32", () => {
+    expect(matterSoftwareVersion("0.9.0")).toBe(900);
+    expect(matterSoftwareVersion("0.9.1")).toBe(901);
+    expect(matterSoftwareVersion("1.0.0")).toBe(10_000);
+  });
+
+  it.each(["not-a-version", "1.100.0", "1.0.100", "500000.0.0"])(
+    "rejects unencodable version %s",
+    (version) => {
+      expect(() => matterSoftwareVersion(version)).toThrow();
+    },
+  );
+});
 
 const IPV4: NetworkInterfaceInfo = {
   address: "192.0.2.20",

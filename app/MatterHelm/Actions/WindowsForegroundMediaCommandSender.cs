@@ -25,9 +25,28 @@ internal sealed partial class WindowsForegroundMediaCommandSender : IForegroundM
         return new ForegroundMediaTarget(foreground, identity);
     }
 
+    public bool IsTargetAlive(ForegroundMediaTarget target)
+    {
+        if (!IsWindow(target.WindowHandle)
+            || GetWindowThreadProcessId(target.WindowHandle, out uint processId) == 0
+            || processId != target.Identity.ProcessId)
+        {
+            return false;
+        }
+
+        MediaAppIdentity current = ResolveIdentity(processId);
+        return SameExecutable(target.Identity.ExecutableName, current.ExecutableName)
+            && (target.Identity.AppUserModelId is null
+                || string.Equals(
+                    target.Identity.AppUserModelId,
+                    current.AppUserModelId,
+                    StringComparison.OrdinalIgnoreCase));
+    }
+
     public ForegroundCommandDelivery Send(ForegroundMediaTarget target, ForegroundMediaCommand command)
     {
         nint lParam = (nint)((int)command << 16);
+        Marshal.SetLastPInvokeError(0);
         nint deliveryResult = SendMessageTimeoutW(
             target.WindowHandle,
             WmAppCommand,
@@ -53,6 +72,19 @@ internal sealed partial class WindowsForegroundMediaCommandSender : IForegroundM
         win32Error == ErrorTimeout
             ? ForegroundCommandDelivery.TimedOut
             : ForegroundCommandDelivery.Failed;
+
+    internal static bool SameExecutable(string expected, string actual) =>
+        expected.Length > 0
+        && actual.Length > 0
+        && string.Equals(
+            StripExecutableSuffix(expected),
+            StripExecutableSuffix(actual),
+            StringComparison.OrdinalIgnoreCase);
+
+    private static string StripExecutableSuffix(string name) =>
+        name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)
+            ? name[..^4]
+            : name;
 
     private static MediaAppIdentity ResolveIdentity(uint processId)
     {
@@ -113,6 +145,10 @@ internal sealed partial class WindowsForegroundMediaCommandSender : IForegroundM
 
     [LibraryImport("user32.dll")]
     private static partial nint GetForegroundWindow();
+
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool IsWindow(nint window);
 
     [LibraryImport("user32.dll")]
     private static partial uint GetWindowThreadProcessId(nint window, out uint processId);

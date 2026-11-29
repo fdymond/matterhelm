@@ -50,6 +50,11 @@ public sealed record SupervisorOptions
 /// </summary>
 public sealed class SidecarSupervisor : IDisposable
 {
+    private static readonly Dictionary<string, string[]> DiagnosticFields =
+        new Dictionary<string, string[]>(StringComparer.Ordinal)
+        {
+            ["matter.configuration-version"] = ["changed", "configurationVersion"],
+        };
     private const double JitterFraction = 0.25;
     private const string MatterEndpointValidationVariable = "MATTER_ENDPOINT_VALIDATION";
 
@@ -158,12 +163,39 @@ public sealed class SidecarSupervisor : IDisposable
                 root.TryGetProperty("msg", out JsonElement msgElement) && msgElement.ValueKind == JsonValueKind.String
                     ? msgElement.GetString()!
                     : line;
+            message = AppendDiagnosticFields(root, message);
             return (level, message);
         }
         catch (JsonException)
         {
             return ("INFO", line);
         }
+    }
+
+    private static string AppendDiagnosticFields(JsonElement root, string message)
+    {
+        if (!root.TryGetProperty("evt", out JsonElement eventElement)
+            || eventElement.ValueKind != JsonValueKind.String
+            || eventElement.GetString() is not string eventName
+            || !DiagnosticFields.TryGetValue(eventName, out string[]? allowedFields))
+        {
+            return message;
+        }
+
+        var builder = new StringBuilder(message);
+        foreach (string field in allowedFields)
+        {
+            if (!root.TryGetProperty(field, out JsonElement value)
+                || value.ValueKind is JsonValueKind.Object or JsonValueKind.Array
+                    or JsonValueKind.Null or JsonValueKind.Undefined)
+            {
+                continue;
+            }
+
+            builder.Append(' ').Append(field).Append('=').Append(value.GetRawText());
+        }
+
+        return builder.ToString();
     }
 
     /// <summary>Spawns the child. May be called once; restarts are automatic.</summary>

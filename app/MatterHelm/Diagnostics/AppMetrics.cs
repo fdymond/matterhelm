@@ -27,6 +27,12 @@ public static class AppMetrics
     public static Counter<long> ActionsFailed { get; } =
         _meter.CreateCounter<long>("actions_failed", description: "Action frames whose execution failed.");
 
+    /// <summary>Duplicate custom-command activations suppressed while the same macro is running.</summary>
+    public static Counter<long> DuplicateActionsSuppressed { get; } =
+        _meter.CreateCounter<long>(
+            "duplicate_actions_suppressed",
+            description: "Duplicate custom-command action frames acknowledged without re-running their active macro.");
+
     /// <summary>Acks (ok or fail) actually delivered to the sidecar.</summary>
     public static Counter<long> AcksSent { get; } =
         _meter.CreateCounter<long>("acks_sent", description: "Acks delivered to the sidecar.");

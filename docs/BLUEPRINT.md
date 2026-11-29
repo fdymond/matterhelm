@@ -119,7 +119,12 @@ and when a command is removed and later re-added. The root Basic Information
 `ConfigurationVersion` increments whenever the published endpoint composition
 changes, including device-type revisions or server clusters. This is mandatory
 since BasicInformation revision 6 and may prompt a controller rescan, although
-that Google behavior is not proven.
+that Google behavior is not proven. Root Basic Information reports hardware
+version `1`/`"1"` for the software-only bridge and the product SemVer as
+`SoftwareVersionString`; `SoftwareVersion` is the monotonic uint32
+`major*10000 + minor*100 + patch` (minor and patch remain below 100). These are
+ordinary attributes: changing them does not change endpoint identities,
+endpoint numbering, fabric storage, or commissioning state.
 
 | Endpoint | Matter device type | Clusters | Executor action |
 |---|---|---|---|
@@ -178,7 +183,14 @@ the captured session identity and covered by one four-second route deadline.
 Delivered commands to sessionless players such as Kodi are acknowledged but
 logged as unverifiable. An identical dedicated verb immediately repeated to
 the same unverifiable foreground process within two seconds is suppressed;
-outside that window Kodi's toggle-like Pause remains an explicit limitation. Display
+outside that window Kodi's toggle-like Pause remains an explicit limitation.
+When MatterHelm dismisses a screensaver but Windows refuses to restore the
+captured live window, the next Play, Pause, PlayPause, Next, Previous, or Stop
+step in that same macro is delivered directly to the captured top-level HWND
+with bounded `WM_APPCOMMAND`; key-sequence steps do not use the captured window.
+The current unrelated foreground app is never used. If the captured HWND no
+longer belongs to the captured process, the step fails with a diagnostic reason.
+Display
 power uses DDC/CI VCP `0xD6` for
 each accepting physical monitor. Windows global blanking is used only when no
 physical monitor accepts DDC; in a mixed setup unsupported panels are left on.
@@ -189,7 +201,9 @@ it is sending, and gives each IPC send five seconds. The sidecar serializes
 Matter Speaker writes with one coalescing latest-state slot. Its local-write
 echo expectations are capped at 32 and expire after five seconds. Delay-bearing
 custom-command macros are single-flight per command and globally capped at
-eight concurrent macros; excess activations receive a failed acknowledgement.
+eight concurrent macros. A same-command activation received while its macro is
+running is an idempotent, INFO-logged no-op with an OK acknowledgement and no
+failure overlay; the global capacity limit remains a failed acknowledgement.
 
 ### 2.3 IPC protocol (localhost WebSocket, default port 39531)
 

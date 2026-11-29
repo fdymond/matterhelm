@@ -3,6 +3,22 @@ using MatterHelm.Ui;
 
 namespace MatterHelm.Actions;
 
+internal enum BridgeActionSignal
+{
+    None,
+    DuplicateMacroSuppressed,
+}
+
+internal readonly record struct BridgeActionResult(
+    bool Ok,
+    string Pill,
+    string? Error,
+    BridgeActionSignal Signal = BridgeActionSignal.None)
+{
+    internal void Deconstruct(out bool ok, out string pill, out string? error) =>
+        (ok, pill, error) = (Ok, Pill, Error);
+}
+
 /// <summary>
 /// Dispatches protocol actions and owns the cancellable lifetime of
 /// delay-bearing custom-command macros.
@@ -52,20 +68,28 @@ internal sealed class BridgeActionDispatcher : IDisposable
         }
     }
 
-    internal (bool Ok, string Pill, string? Error) ExecuteFrame(ActionFrame frame) => frame switch
+    internal BridgeActionResult ExecuteFrame(ActionFrame frame)
     {
-        SetVolumeFrame v => (_executor.Execute("setVolume", v.Value), $"volume set to {v.Value} %", null),
-        SetMutedFrame m => (_executor.Execute("setMuted", m.Value), m.Value ? "muted" : "unmuted", null),
-        BareActionFrame { Name: BareActionName.PlayPause } => (_executor.Execute("playPause"), "play/pause pressed", null),
-        BareActionFrame { Name: BareActionName.Play } => (_executor.Execute("play"), "play", null),
-        BareActionFrame { Name: BareActionName.Pause } => (_executor.Execute("pause"), "pause", null),
-        BareActionFrame { Name: BareActionName.Next } => (_executor.Execute("next"), "next track", null),
-        BareActionFrame { Name: BareActionName.Previous } => (_executor.Execute("previous"), "previous track", null),
-        BareActionFrame { Name: BareActionName.PowerOn } => ExecutePowerAction(on: true),
-        BareActionFrame { Name: BareActionName.PowerOff } => ExecutePowerAction(on: false),
-        CustomActionFrame custom => ExecuteCustom(custom),
-        _ => (false, "unknown action", null),
-    };
+        if (frame is CustomActionFrame custom)
+        {
+            return ExecuteCustom(custom);
+        }
+
+        (bool ok, string pill, string? error) = frame switch
+        {
+            SetVolumeFrame v => (_executor.Execute("setVolume", v.Value), $"volume set to {v.Value} %", null),
+            SetMutedFrame m => (_executor.Execute("setMuted", m.Value), m.Value ? "muted" : "unmuted", null),
+            BareActionFrame { Name: BareActionName.PlayPause } => (_executor.Execute("playPause"), "play/pause pressed", null),
+            BareActionFrame { Name: BareActionName.Play } => (_executor.Execute("play"), "play", null),
+            BareActionFrame { Name: BareActionName.Pause } => (_executor.Execute("pause"), "pause", null),
+            BareActionFrame { Name: BareActionName.Next } => (_executor.Execute("next"), "next track", null),
+            BareActionFrame { Name: BareActionName.Previous } => (_executor.Execute("previous"), "previous track", null),
+            BareActionFrame { Name: BareActionName.PowerOn } => ExecutePowerAction(on: true),
+            BareActionFrame { Name: BareActionName.PowerOff } => ExecutePowerAction(on: false),
+            _ => (false, "unknown action", null),
+        };
+        return new BridgeActionResult(ok, pill, error);
+    }
 
     internal (bool Ok, string Pill, string? Error) ExecutePowerAction(bool on)
     {
@@ -247,15 +271,22 @@ internal sealed class BridgeActionDispatcher : IDisposable
 
     public void Dispose() => _macroCts.Dispose();
 
-    private (bool Ok, string Pill, string? Error) ExecuteCustom(CustomActionFrame frame)
+    private BridgeActionResult ExecuteCustom(CustomActionFrame frame)
     {
         CustomCommandConfig? command = FindCustomCommand(frame.Key);
         if (command is null)
         {
-            return (false, "failed", $"unknown or disabled custom command: {frame.Key}");
+            return new BridgeActionResult(false, "failed", $"unknown or disabled custom command: {frame.Key}");
         }
 
-        return ExecuteCustomAction(frame.Key, command.Action, frame.On);
+        if (command.Action is SequenceActionConfig sequence
+            && sequence.Steps.Any(step => step is DelayActionConfig))
+        {
+            return StartBackgroundSequence(frame.Key, sequence);
+        }
+
+        (bool ok, string pill, string? error) = ExecuteCustomAction(frame.Key, command.Action, frame.On);
+        return new BridgeActionResult(ok, pill, error);
     }
 
     private (bool Ok, string Pill, string? Error) ExecuteCustomAction(
@@ -286,8 +317,6 @@ internal sealed class BridgeActionDispatcher : IDisposable
                 return ExecuteSystemCommand(system.Command);
             case DelayActionConfig:
                 return (false, "failed", $"delay is only valid inside a sequence: {commandKey}");
-            case SequenceActionConfig sequence when sequence.Steps.Any(step => step is DelayActionConfig):
-                return StartBackgroundSequence(commandKey, sequence);
             case SequenceActionConfig sequence:
                 return RunSequenceSteps(commandKey, sequence);
             default:
@@ -297,17 +326,21 @@ internal sealed class BridgeActionDispatcher : IDisposable
 
     private (bool Ok, string Pill, string? Error) RunSequenceSteps(
         string commandKey,
-        SequenceActionConfig sequence) =>
-        RunSequenceSteps(
+        SequenceActionConfig sequence)
+    {
+        using IDisposable mediaRouteScope = MediaKeys.BeginMacroRouteScope();
+        return RunSequenceSteps(
             commandKey,
             sequence,
             step => ExecuteCustomAction(commandKey, step, sequenceStep: true));
+    }
 
     private async Task<(bool Ok, string Pill, string? Error)> RunSequenceStepsAsync(
         string commandKey,
         SequenceActionConfig sequence,
         CancellationToken cancellationToken)
     {
+        using IDisposable mediaRouteScope = MediaKeys.BeginMacroRouteScope();
         for (int i = 0; i < sequence.Steps.Count; i++)
         {
             CustomActionConfig step = sequence.Steps[i];
@@ -345,38 +378,52 @@ internal sealed class BridgeActionDispatcher : IDisposable
         }
     }
 
-    private (bool Ok, string Pill, string? Error) StartBackgroundSequence(
+    private BridgeActionResult StartBackgroundSequence(
         string commandKey,
         SequenceActionConfig sequence)
     {
         string name = FindCustomCommand(commandKey)?.Name ?? commandKey;
-        Task task;
+        Task? task = null;
+        bool duplicateSuppressed = false;
         lock (_macroGate)
         {
             if (_macrosStopping)
             {
-                return (false, "failed", "macro rejected because the bridge session is stopping");
+                return new BridgeActionResult(false, "failed", "macro rejected because the bridge session is stopping");
             }
 
             if (_activeMacroKeys.Contains(commandKey))
             {
-                return (false, "failed", $"macro already running for custom command: {commandKey}");
+                duplicateSuppressed = true;
             }
-
-            if (_macroTasks.Count >= MaxConcurrentMacros)
+            else if (_macroTasks.Count >= MaxConcurrentMacros)
             {
-                return (false, "failed", $"macro capacity reached ({MaxConcurrentMacros} concurrent delay-bearing macros)");
+                return new BridgeActionResult(false, "failed", $"macro capacity reached ({MaxConcurrentMacros} concurrent delay-bearing macros)");
             }
-
-            CancellationToken cancellationToken = _macroCts.Token;
-            task = Task.Run(
-                () => RunBackgroundSequenceAsync(commandKey, name, sequence, cancellationToken),
-                CancellationToken.None);
-            _macroTasks.Add(task);
-            _activeMacroKeys.Add(commandKey);
+            else
+            {
+                CancellationToken cancellationToken = _macroCts.Token;
+                task = Task.Run(
+                    () => RunBackgroundSequenceAsync(commandKey, name, sequence, cancellationToken),
+                    CancellationToken.None);
+                _macroTasks.Add(task);
+                _activeMacroKeys.Add(commandKey);
+            }
         }
 
-        _ = task.ContinueWith(
+        if (duplicateSuppressed)
+        {
+            _log(
+                "INFO",
+                $"bridge: duplicate custom command '{commandKey}' suppressed because its macro is already running.");
+            return new BridgeActionResult(
+                true,
+                "already running",
+                null,
+                BridgeActionSignal.DuplicateMacroSuppressed);
+        }
+
+        _ = task!.ContinueWith(
             completed =>
             {
                 lock (_macroGate)
@@ -388,7 +435,7 @@ internal sealed class BridgeActionDispatcher : IDisposable
             CancellationToken.None,
             TaskContinuationOptions.ExecuteSynchronously,
             TaskScheduler.Default);
-        return (true, $"running {sequence.Steps.Count} steps", null);
+        return new BridgeActionResult(true, $"running {sequence.Steps.Count} steps", null);
     }
 
     private async Task RunBackgroundSequenceAsync(

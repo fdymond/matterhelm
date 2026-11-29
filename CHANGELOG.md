@@ -19,6 +19,17 @@ ADR (see `docs/ENGINEERING-STANDARDS.md`).
 
 ### Fixed
 
+- Duplicate Google Home activations of an already-running custom-command macro
+  are now acknowledged as idempotent no-ops, while genuine action failures are
+  logged once with their intent and reason.
+- A media verb following a refused screensaver focus restore now targets the
+  captured live player window directly instead of an unrelated foreground app.
+- Matter Basic Information now reports release software and hardware versions
+  instead of matter.js development defaults.
+- Configuration-version sidecar events retain their allow-listed structured
+  fields in the tray log without exposing arbitrary fields or secrets.
+- `SendInput` access-denied failures now explain the likely elevated-window
+  UIPI mismatch.
 - Isolated the sidecar from matter.js process-global configuration: the tray
   redirects the global config file under its storage directory, scrubs
   undocumented inherited `MATTER_*` variables, and the adapter repairs scalar
