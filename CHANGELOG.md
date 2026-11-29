@@ -14,13 +14,25 @@ ADR (see `docs/ENGINEERING-STANDARDS.md`).
 
 - CycloneDX bridge-runtime and SPDX 2.2 whole-distribution SBOMs are now
   published with every release and cryptographically attested on tag builds.
+- Property-based tests for the TypeScript protocol parser with fast-check,
+  completing reproducible fuzz coverage on both sides of the IPC contract.
+
+### Fixed
+
+- Isolated the sidecar from matter.js process-global configuration: the tray
+  redirects the global config file under its storage directory, scrubs
+  undocumented inherited `MATTER_*` variables, and the adapter repairs scalar
+  environment roots before applying its explicit runtime settings.
+
+## [0.9.0] — 2026-11-29
+
+### Added
+
 - Added the diagnostic-only
   `HTPC_BRIDGE_DISABLE_MDNS_SCOPEID_WORKAROUND=1` toggle for the Windows mDNS
   scope-id empirical matrix.
 - Property-based tests for the C# protocol parser (FsCheck), an STA harness
   for WinForms tests, and direct tests of the CoreAudio volume boundary.
-- Property-based tests for the TypeScript protocol parser with fast-check,
-  completing reproducible fuzz coverage on both sides of the IPC contract.
 - Published the [code signing policy](docs/code-signing-policy.md) ahead of
   SignPath Foundation signing.
 - Contributor tooling: app tests and acceptance demos run headless on a
@@ -50,17 +62,12 @@ ADR (see `docs/ENGINEERING-STANDARDS.md`).
   auto-centring after a title-bar click that does not move it, never jumps
   during a drag (including cross-monitor DPI changes), and keeps a window the
   user placed inside the screen's work area when it grows.
-
 - `SHA256SUMS.txt` uses LF line endings, so `sha256sum -c` verifies it
   directly.
 - Updated the `ws` runtime dependency to 8.23.0.
 
 ### Fixed
 
-- Isolated the sidecar from matter.js process-global configuration: the tray
-  redirects the global config file under its storage directory, scrubs
-  undocumented inherited `MATTER_*` variables, and the adapter repairs scalar
-  environment roots before applying its explicit runtime settings.
 - Restored the Node 26 SEA to the ADR-007 memory budget by embedding
   `--max-semi-space-size=8` and disabling SEA execution-argument extension.
   The tray also removes inherited `NODE_OPTIONS` before starting either
@@ -781,7 +788,8 @@ for the authoritative, up-to-date version):
   (the full scripted checklist has not yet been executed against the
   packaged dist — needs the human, a Nest hub, and a phone).
 
-[Unreleased]: https://github.com/fdymond/matterhelm/compare/v0.8.0...HEAD
+[Unreleased]: https://github.com/fdymond/matterhelm/compare/v0.9.0...HEAD
+[0.9.0]: https://github.com/fdymond/matterhelm/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/fdymond/matterhelm/compare/v0.7.1...v0.8.0
 [0.7.1]: https://github.com/fdymond/matterhelm/compare/v0.7.0...v0.7.1
 [0.7.0]: https://github.com/fdymond/matterhelm/compare/v0.6.0...v0.7.0
