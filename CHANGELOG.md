@@ -10,7 +10,7 @@ ADR (see `docs/ENGINEERING-STANDARDS.md`).
 
 ## [Unreleased]
 
-## [0.9.0] — 2026-11-23
+## [0.9.0] — 2026-11-29
 
 ### Added
 
@@ -48,7 +48,6 @@ ADR (see `docs/ENGINEERING-STANDARDS.md`).
   auto-centring after a title-bar click that does not move it, never jumps
   during a drag (including cross-monitor DPI changes), and keeps a window the
   user placed inside the screen's work area when it grows.
-
 - `SHA256SUMS.txt` uses LF line endings, so `sha256sum -c` verifies it
   directly.
 - Updated the `ws` runtime dependency to 8.23.0.
