@@ -33,7 +33,7 @@
     "start": "tsx src/index.ts"
   },
   "dependencies": {
-    "@matter/main": "0.18.0",
+    "@matter/main": "0.18.1",
     "pino": "10.4.0",
     "ws": "8.23.0",
     "zod": "4.6.7"
