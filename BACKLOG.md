@@ -182,6 +182,12 @@ executor profile (see CLAUDE.md for orchestration mechanics).
 | S13-14 ✅ | Unit-test the pairing-window clamp helper | Done: `Ui/WindowPlacement.ClampLocation`/`CenterIn` extracted from `PairingWindow` with no behaviour change; `WindowPlacementTests` covers windows wider, taller, or both larger than the work area, exact fit, negative-origin and zero-size work areas, and odd or negative centring remainders | S | S13-7 | maintainer |
 | S13-15 ✅ | Publish and attest release SBOMs and improve headless diagnostics | Release and candidate builds produce validated CycloneDX runtime and SPDX 2.2 distribution SBOMs; tag builds attest both against installer and zip subjects; five assets are verified; headless violations include Win32 window class names | M | S13-9..10 | maintainer |
 
+## Sprint 14 — HTPC hardware-test remediation
+
+| ID | Story | Acceptance criteria | Size | Deps | Agent |
+|---|---|---|---|---|---|
+| S14-1 ✅ | Remediate 0.9.0 HTPC findings: duplicate macro idempotency/failure logging, macro-scoped captured-window media routing after refused focus restore, package-derived release BasicInformation values, allow-listed structured sidecar fields, and actionable UIPI diagnostics | F1–F5 plus independent-review regressions named in tests; bridge verify/coverage and headless app gates reported; IPC protocol unchanged | M | S13-8..9 | integrator |
+
 ## Deferred work
 
 | ID | Story | Acceptance criteria | Size | Deps | Agent |

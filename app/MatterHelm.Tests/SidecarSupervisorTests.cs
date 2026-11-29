@@ -77,6 +77,24 @@ public static class SidecarSupervisorTests
         {
             Assert.Equal(("WARN", """{"level":40}"""), SidecarSupervisor.MapStdoutLine("""{"level":40}"""));
         }
+
+        [Fact]
+        public void ConfigurationVersionEventAppendsOnlyAllowListedDiagnosticFields()
+        {
+            const string line = """{"level":30,"evt":"matter.configuration-version","changed":true,"configurationVersion":7,"token":"secret","storagePath":"private","msg":"synchronized Matter endpoint configuration"}""";
+
+            Assert.Equal(
+                ("INFO", "synchronized Matter endpoint configuration changed=true configurationVersion=7"),
+                SidecarSupervisor.MapStdoutLine(line));
+        }
+
+        [Fact]
+        public void UnknownEventsNeverAppendStructuredFields()
+        {
+            const string line = """{"level":30,"evt":"ipc.connected","changed":true,"configurationVersion":7,"token":"secret","msg":"connected"}""";
+
+            Assert.Equal(("INFO", "connected"), SidecarSupervisor.MapStdoutLine(line));
+        }
     }
 
     public sealed class TokenGeneration

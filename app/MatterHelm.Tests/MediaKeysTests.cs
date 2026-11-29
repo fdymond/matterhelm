@@ -41,6 +41,84 @@ public sealed class MediaKeysTests
             WindowsForegroundMediaCommandSender.ClassifyAppCommandFailure(win32Error));
 
     [Theory]
+    [InlineData("foo.bar", "foo.bar.exe", true)]
+    [InlineData("PLAYER.EXE", "player", true)]
+    [InlineData("plugin.dll", "plugin.exe", false)]
+    public void CapturedTargetIdentityStripsOnlyATrailingExe(
+        string expected,
+        string actual,
+        bool matches) =>
+        Assert.Equal(matches, WindowsForegroundMediaCommandSender.SameExecutable(expected, actual));
+
+    [Fact]
+    public void NormalForegroundRouteDoesNotRevalidateAnUnresolvableIdentity()
+    {
+        var controller = new FakeMediaSessionController(MediaSessionSnapshot.NoSession);
+        var foreground = new FakeForegroundSender(new MediaAppIdentity(42, "", null))
+        {
+            TargetAlive = false,
+        };
+        var log = new TestSupport.LogCapture();
+
+        bool result = Route(
+            ForegroundMediaCommand.Play,
+            controller,
+            foreground,
+            new FakeDelay(),
+            new FakeRepeatGuard(),
+            log);
+
+        Assert.True(result);
+        Assert.Equal(0, foreground.IsTargetAliveCalls);
+        Assert.Equal([ForegroundMediaCommand.Play], foreground.Commands);
+    }
+
+    [Fact]
+    public void CapturedTargetStaleFailsWithReasonAndSendsNothing()
+    {
+        var foreground = new FakeForegroundSender(Kodi) { TargetAlive = false };
+        var log = new TestSupport.LogCapture();
+        var target = new ForegroundMediaTarget(123, Kodi);
+
+        ActionExecutionResult result = FocusedMediaRouter.RouteCapturedTargetDetailed(
+            ForegroundMediaCommand.Play,
+            target,
+            new FakeMediaSessionController(MediaSessionSnapshot.NoSession),
+            foreground,
+            new FakeDelay(),
+            new FakeRepeatGuard(),
+            FocusedMediaRouter.ProductionRoutingPolicy,
+            log.Sink);
+
+        Assert.False(result.Ok);
+        Assert.Contains("no longer a live window", result.Error, StringComparison.Ordinal);
+        Assert.Equal(1, foreground.IsTargetAliveCalls);
+        Assert.Empty(foreground.Commands);
+        Assert.True(log.Contains("WARN", "path=captured-target-stale"));
+    }
+
+    [Theory]
+    [InlineData((int)ForegroundMediaCommand.Next)]
+    [InlineData((int)ForegroundMediaCommand.Previous)]
+    [InlineData((int)ForegroundMediaCommand.Stop)]
+    public void CapturedNonStatefulTransportVerbsUseTheCapturedTarget(int commandValue)
+    {
+        ForegroundMediaCommand command = (ForegroundMediaCommand)commandValue;
+        var foreground = new FakeForegroundSender(Kodi);
+        var target = new ForegroundMediaTarget(123, Kodi);
+
+        ActionExecutionResult result = FocusedMediaRouter.SendCapturedTargetDetailed(
+            command,
+            target,
+            foreground,
+            (_, _) => { });
+
+        Assert.True(result.Ok, result.Error);
+        Assert.Equal(1, foreground.IsTargetAliveCalls);
+        Assert.Equal([command], foreground.Commands);
+    }
+
+    [Theory]
     [InlineData((int)ForegroundMediaCommand.Play, (int)MediaPlaybackState.Playing)]
     [InlineData((int)ForegroundMediaCommand.Pause, (int)MediaPlaybackState.Paused)]
     public void AbsoluteVerbAlreadyInRequestedStateShortCircuitsOnlyForTheFocusedOwner(
@@ -653,12 +731,20 @@ public sealed class MediaKeysTests
     private sealed class FakeForegroundSender(MediaAppIdentity? identity) : IForegroundMediaCommandSender
     {
         internal ForegroundCommandDelivery Result { get; init; } = ForegroundCommandDelivery.DeliveredUnhandled;
+        internal bool TargetAlive { get; init; } = true;
         internal Queue<ForegroundCommandDelivery> Results { get; } = [];
         internal List<ForegroundMediaCommand> Commands { get; } = [];
+        internal int IsTargetAliveCalls { get; private set; }
 
         public ForegroundMediaTarget? GetTarget() => identity is null
             ? null
             : new ForegroundMediaTarget((nint)123, identity);
+
+        public bool IsTargetAlive(ForegroundMediaTarget target)
+        {
+            IsTargetAliveCalls++;
+            return TargetAlive;
+        }
 
         public ForegroundCommandDelivery Send(ForegroundMediaTarget target, ForegroundMediaCommand command)
         {

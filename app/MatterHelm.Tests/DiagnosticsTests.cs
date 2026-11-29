@@ -217,7 +217,8 @@ public static class DiagnosticsTests
             // Every ADR-006 §2 counter appears in the snapshot even untouched.
             foreach (string name in (string[])
             [
-                "actions_executed_ok", "actions_failed", "acks_sent", "supervisor_restarts",
+                "actions_executed_ok", "actions_failed", "duplicate_actions_suppressed",
+                "acks_sent", "supervisor_restarts",
                 "ipc_client_connects", "ipc_client_disconnects",
                 "state_frames_published", "state_frames_suppressed",
             ])

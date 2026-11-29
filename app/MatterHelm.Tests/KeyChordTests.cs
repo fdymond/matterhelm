@@ -20,6 +20,20 @@ public static class KeyChordTests
         return chord!;
     }
 
+    public sealed class NativeFailures
+    {
+        [Fact]
+        public void AccessDeniedExplainsLikelyElevationAndUipi()
+        {
+            string message = NativeInput.DescribeFailure("key sequence 'Ctrl+Shift+V'", 0, 6, 5);
+
+            Assert.Contains("injected 0/6 events (Win32 error 5)", message, StringComparison.Ordinal);
+            Assert.Contains("foreground window likely runs elevated", message, StringComparison.Ordinal);
+            Assert.Contains("UIPI", message, StringComparison.Ordinal);
+            Assert.Contains("unelevated MatterHelm", message, StringComparison.Ordinal);
+        }
+    }
+
     public sealed class Grammar
     {
         [Theory]

@@ -123,6 +123,7 @@ internal sealed partial class ScreensaverFocusMemory
 
         if (captured is null)
         {
+            MediaKeys.ClearScreensaverRestoreFailure();
             _log("INFO", "screensaver focus: no captured foreground window to restore.");
             return true;
         }
@@ -138,7 +139,7 @@ internal sealed partial class ScreensaverFocusMemory
 
             if (outcome == RestoreAttemptOutcome.PermanentRefusal)
             {
-                return Refuse(captured, refusalReason);
+                return Refuse(captured, refusalReason, canRouteDirectly: false);
             }
 
             if (retry == RestoreRetryCount)
@@ -158,7 +159,8 @@ internal sealed partial class ScreensaverFocusMemory
 
         return Refuse(
             captured,
-            $"{refusalReason} after {RestoreRetryCount + 1} attempts over {RestoreRetryCount * RestoreRetryInterval.TotalMilliseconds:0} ms");
+            $"{refusalReason} after {RestoreRetryCount + 1} attempts over {RestoreRetryCount * RestoreRetryInterval.TotalMilliseconds:0} ms",
+            canRouteDirectly: true);
     }
 
     /// <summary>Invalidates any capture at a bridge/app lifecycle boundary.</summary>
@@ -275,13 +277,21 @@ internal sealed partial class ScreensaverFocusMemory
 
     private RestoreAttemptOutcome RestoreSucceeded(CapturedWindow captured, string route)
     {
+        MediaKeys.ClearScreensaverRestoreFailure();
         _log("INFO", $"screensaver focus: restored {Describe(captured)} with {route}.");
         return RestoreAttemptOutcome.Succeeded;
     }
 
-    private bool Refuse(CapturedWindow captured, string reason)
+    private bool Refuse(CapturedWindow captured, string reason, bool canRouteDirectly)
     {
         _log("WARN", $"screensaver focus: did not restore {Describe(captured)} because {reason}.");
+        MediaKeys.RememberScreensaverRestoreFailure(
+            canRouteDirectly
+                ? new ForegroundMediaTarget(
+                    captured.Window,
+                    new MediaAppIdentity(captured.ProcessId, captured.ProcessName, null))
+                : null,
+            reason);
         return false;
     }
 

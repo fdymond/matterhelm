@@ -45,8 +45,39 @@ import { SpeakerDevice } from "@matter/main/devices/speaker";
 import { AggregatorEndpoint } from "@matter/main/endpoints/aggregator";
 import { NodeJsEnvironment, NodeJsNetwork } from "@matter/nodejs";
 
+import packageMetadata from "../../package.json" with { type: "json" };
+
 import { makeMatterLogWriter, wireSessionObservability } from "./diagnostics.js";
 import type { DiagnosticsLogger, MatterLogLevel } from "./diagnostics.js";
+
+/** Product SemVer imported from bridge/package.json and inlined by esbuild. */
+export const MATTERHELM_SOFTWARE_VERSION_STRING = packageMetadata.version;
+
+/**
+ * Encodes major.minor.patch as major*10000 + minor*100 + patch. Requiring
+ * minor/patch below 100 keeps the mapping monotonic and collision-free.
+ */
+export function matterSoftwareVersion(version: string): number {
+  const match = /^(\d+)\.(\d+)\.(\d+)(?:[-+].*)?$/u.exec(version);
+  if (match === null) {
+    throw new Error(`Matter software version must be semantic major.minor.patch, got ${version}`);
+  }
+  const major = Number(match[1]);
+  const minor = Number(match[2]);
+  const patch = Number(match[3]);
+  if (minor >= 100 || patch >= 100) {
+    throw new Error(`Matter software version minor and patch must be below 100, got ${version}`);
+  }
+  const encoded = major * 10_000 + minor * 100 + patch;
+  if (!Number.isSafeInteger(encoded) || encoded > 0xffff_ffff) {
+    throw new Error(`Matter software version is outside uint32 range, got ${version}`);
+  }
+  return encoded;
+}
+
+export const MATTERHELM_SOFTWARE_VERSION = matterSoftwareVersion(
+  MATTERHELM_SOFTWARE_VERSION_STRING,
+);
 
 /** Snapshot shape returned by `node:os`'s `networkInterfaces()`. */
 export type NetworkInterfaceTable = Readonly<
@@ -633,6 +664,10 @@ export class MatterNode {
         nodeLabel: options.productName,
         serialNumber: options.serialNumber,
         uniqueId: options.uniqueId,
+        hardwareVersion: 1,
+        hardwareVersionString: "1",
+        softwareVersion: MATTERHELM_SOFTWARE_VERSION,
+        softwareVersionString: MATTERHELM_SOFTWARE_VERSION_STRING,
       },
     });
     try {
@@ -666,6 +701,22 @@ export class MatterNode {
       await server.close();
       throw error;
     }
+  }
+
+  /** Root BasicInformation version attributes as plain data for integration verification. */
+  get basicInformationVersions(): {
+    hardwareVersion: number;
+    hardwareVersionString: string;
+    softwareVersion: number;
+    softwareVersionString: string;
+  } {
+    const information = this.#server.state.basicInformation;
+    return {
+      hardwareVersion: information.hardwareVersion,
+      hardwareVersionString: information.hardwareVersionString,
+      softwareVersion: information.softwareVersion,
+      softwareVersionString: information.softwareVersionString,
+    };
   }
 
   /** Adds the Speaker endpoint (OnOff + LevelControl) to the aggregator. */

@@ -3,6 +3,9 @@ namespace MatterHelm.Actions;
 /// <summary>The focused-window media verb carried by <c>WM_APPCOMMAND</c>.</summary>
 internal enum ForegroundMediaCommand
 {
+    Next = 11,
+    Previous = 12,
+    Stop = 13,
     PlayPause = 14,
     Play = 46,
     Pause = 47,
@@ -58,6 +61,8 @@ internal interface IForegroundMediaCommandSender
 {
     ForegroundMediaTarget? GetTarget();
 
+    bool IsTargetAlive(ForegroundMediaTarget target);
+
     ForegroundCommandDelivery Send(ForegroundMediaTarget target, ForegroundMediaCommand command);
 }
 
@@ -106,7 +111,79 @@ internal static class FocusedMediaRouter
         IMediaVerificationDelay delay,
         IUnverifiableMediaRepeatGuard repeatGuard,
         MediaRoutingPolicy policy,
+        Action<string, string> log) =>
+        RouteDetailedCore(command, controller, foreground, delay, repeatGuard, policy, log, null);
+
+    /// <summary>
+    /// Routes to a previously captured top-level window without consulting or
+    /// delivering to the current foreground window.
+    /// </summary>
+    internal static ActionExecutionResult RouteCapturedTargetDetailed(
+        ForegroundMediaCommand command,
+        ForegroundMediaTarget capturedTarget,
+        IMediaSessionController controller,
+        IForegroundMediaCommandSender foreground,
+        IMediaVerificationDelay delay,
+        IUnverifiableMediaRepeatGuard repeatGuard,
+        MediaRoutingPolicy policy,
         Action<string, string> log)
+    {
+        if (!foreground.IsTargetAlive(capturedTarget))
+        {
+            string error = $"captured screensaver focus target {capturedTarget.Identity.LogLabel} is no longer a live window owned by that process";
+            log("WARN", $"media routing '{Verb(command)}': path=captured-target-stale; {error}.");
+            return ActionExecutionResult.Failure(error);
+        }
+
+        return RouteDetailedCore(
+            command,
+            controller,
+            foreground,
+            delay,
+            repeatGuard,
+            policy,
+            log,
+            capturedTarget);
+    }
+
+    /// <summary>Delivers a non-stateful transport verb only to a captured, revalidated window.</summary>
+    internal static ActionExecutionResult SendCapturedTargetDetailed(
+        ForegroundMediaCommand command,
+        ForegroundMediaTarget capturedTarget,
+        IForegroundMediaCommandSender foreground,
+        Action<string, string> log)
+    {
+        if (!foreground.IsTargetAlive(capturedTarget))
+        {
+            string error = $"captured screensaver focus target {capturedTarget.Identity.LogLabel} is no longer a live window owned by that process";
+            log("WARN", $"media routing '{Verb(command)}': path=captured-target-stale; {error}.");
+            return ActionExecutionResult.Failure(error);
+        }
+
+        ForegroundCommandDelivery delivery = foreground.Send(capturedTarget, command);
+        if (delivery is ForegroundCommandDelivery.DeliveredHandled
+            or ForegroundCommandDelivery.DeliveredUnhandled)
+        {
+            log("DEBUG", $"media routing '{Verb(command)}': path=captured-target; delivered directly to {capturedTarget.Identity.LogLabel}.");
+            return ActionExecutionResult.Success;
+        }
+
+        string failure = delivery == ForegroundCommandDelivery.TimedOut
+            ? "targeted appcommand timed out"
+            : "targeted appcommand was refused";
+        log("WARN", $"media routing '{Verb(command)}': path=captured-target failed; {failure}.");
+        return ActionExecutionResult.Failure(failure);
+    }
+
+    private static ActionExecutionResult RouteDetailedCore(
+        ForegroundMediaCommand command,
+        IMediaSessionController controller,
+        IForegroundMediaCommandSender foreground,
+        IMediaVerificationDelay delay,
+        IUnverifiableMediaRepeatGuard repeatGuard,
+        MediaRoutingPolicy policy,
+        Action<string, string> log,
+        ForegroundMediaTarget? capturedTarget)
     {
         TimeSpan sessionTimeout = policy.SessionTimeout;
         TimeSpan verificationDelay = policy.VerificationDelay;
@@ -116,7 +193,7 @@ internal static class FocusedMediaRouter
         string verb = Verb(command);
         using var deadline = new CancellationTokenSource(routeDeadline);
         CancellationToken cancellationToken = deadline.Token;
-        ForegroundMediaTarget? target = foreground.GetTarget();
+        ForegroundMediaTarget? target = capturedTarget ?? foreground.GetTarget();
 
         // Phase 1: already-in-state.
         bool initialRead = TryReadSession(
@@ -491,6 +568,9 @@ internal static class FocusedMediaRouter
 
     internal static string Verb(ForegroundMediaCommand command) => command switch
     {
+        ForegroundMediaCommand.Next => "next",
+        ForegroundMediaCommand.Previous => "previous",
+        ForegroundMediaCommand.Stop => "stop",
         ForegroundMediaCommand.PlayPause => "playPause",
         ForegroundMediaCommand.Play => "play",
         ForegroundMediaCommand.Pause => "pause",

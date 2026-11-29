@@ -286,8 +286,11 @@ public sealed class BridgeHost : IDisposable
     internal void HandleSupervisorRestartScheduled() =>
         _lifecycle.HandleSupervisorRestartScheduled();
 
-    internal (bool Ok, string Pill, string? Error) ExecuteFrame(ActionFrame frame) =>
-        _actionDispatcher.ExecuteFrame(frame);
+    internal (bool Ok, string Pill, string? Error) ExecuteFrame(ActionFrame frame)
+    {
+        BridgeActionResult result = _actionDispatcher.ExecuteFrame(frame);
+        return (result.Ok, result.Pill, result.Error);
+    }
 
     internal (bool Ok, string Pill, string? Error) ExecutePowerAction(bool on) =>
         _actionDispatcher.ExecutePowerAction(on);
@@ -301,20 +304,38 @@ public sealed class BridgeHost : IDisposable
         bool ok;
         string pill;
         string? error;
+        bool executorThrew = false;
+        BridgeActionSignal signal = BridgeActionSignal.None;
         try
         {
-            (ok, pill, error) = _actionDispatcher.ExecuteFrame(frame);
+            BridgeActionResult result = _actionDispatcher.ExecuteFrame(frame);
+            (ok, pill, error, signal) = (result.Ok, result.Pill, result.Error, result.Signal);
         }
         catch (Exception ex)
         {
-            _log("ERROR", $"bridge: action '{intent}' threw: {ex.Message}");
+            executorThrew = true;
             (ok, pill, error) = (false, "failed", null);
+            _log("ERROR", $"bridge: action '{intent}' threw: {ex.Message}");
         }
 
         long executedAt = Stopwatch.GetTimestamp();
         double executeMs = Stopwatch.GetElapsedTime(receivedAt, executedAt).TotalMilliseconds;
         AppMetrics.ActionExecuteMs.Record(executeMs);
-        (ok ? AppMetrics.ActionsExecutedOk : AppMetrics.ActionsFailed).Add(1);
+        bool duplicateSuppressed = signal == BridgeActionSignal.DuplicateMacroSuppressed;
+        if (duplicateSuppressed)
+        {
+            AppMetrics.DuplicateActionsSuppressed.Add(1);
+        }
+        else
+        {
+            (ok ? AppMetrics.ActionsExecutedOk : AppMetrics.ActionsFailed).Add(1);
+        }
+
+        if (!ok && !executorThrew)
+        {
+            string reason = error ?? (pill == "failed" ? "action failed without a diagnostic reason" : pill);
+            _log("WARN", $"bridge: action '{intent}' failed: {reason}");
+        }
 
         (int? volumePercent, bool muted) = ok
             ? _actionDispatcher.DescribeVolumeResult(frame)
@@ -324,7 +345,7 @@ public sealed class BridgeHost : IDisposable
             _volumePublisher.RecordCommandedState(new VolumeState(commandedVolume, muted));
         }
 
-        if (_config.Current.OverlayEnabled)
+        if (_config.Current.OverlayEnabled && !duplicateSuppressed)
         {
             string overlayIntent =
                 frame is SetVolumeFrame && volumePercent is not null ? "Volume" : intent;
