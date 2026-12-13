@@ -145,7 +145,7 @@ export const MatterStatusFrameSchema = z
     advertisement: z.enum(["checking", "visible", "missing", "notApplicable"]),
   })
   .refine((frame) => frame.commissioned === (frame.advertisement === "notApplicable"), {
-    message: "commissioned and advertisement applicability disagree",
+    error: "commissioned and advertisement applicability disagree",
   });
 export type MatterStatusFrame = z.infer<typeof MatterStatusFrameSchema>;
 
