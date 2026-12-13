@@ -188,6 +188,8 @@ executor profile (see CLAUDE.md for orchestration mechanics).
 |---|---|---|---|---|---|
 | S14-1 ✅ | Remediate 0.9.0 HTPC findings: duplicate macro idempotency/failure logging, macro-scoped captured-window media routing after refused focus restore, package-derived release BasicInformation values, allow-listed structured sidecar fields, and actionable UIPI diagnostics; plus 0.9.1 log-review fixes (screensaver capture filter, advisory once per player) | F1–F5 plus independent-review regressions named in tests; bridge verify/coverage and headless app gates reported; IPC protocol unchanged | M | S13-8..9 | integrator |
 
+| S14-2 ✅ | Apply December security patches to shipped runtimes before 0.9.1 | Node 26.15.0 and .NET SDK 10.0.405/runtime 10.0.16 pinned; release builds verify and embed the official standalone `node.exe` as the SEA base; bridge and app build gates reported | S | S14-1 | integrator |
+
 ## Deferred work
 
 | ID | Story | Acceptance criteria | Size | Deps | Agent |

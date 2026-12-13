@@ -37,7 +37,8 @@ explicit opt-in, an SEA failure terminates the build.
 
 .PARAMETER VerifyNodeChecksum
 Downloads the official Node.js SHASUMS256.txt for the pinned version and
-verifies the exact node.exe used to build the SEA (or fallback layout).
+the official standalone win-x64/node.exe, verifies that download against the
+manifest, and uses it as the SEA base (or fallback runtime).
 
 .EXAMPLE
 ./build.ps1
@@ -61,7 +62,7 @@ $bridgeDist = Join-Path $bridgeDir "dist"
 $distDir = Join-Path $repoRoot "dist"
 $publishDir = Join-Path $repoRoot "app\MatterHelm\bin\$Configuration\publish-win-x64"
 $nodeVersionFile = Join-Path $repoRoot ".node-version"
-$minimumDotNetRuntimeVersion = [Version]"10.0.15"
+$minimumDotNetRuntimeVersion = [Version]"10.0.16"
 
 function Assert-LastExit {
     param([string]$What)
@@ -108,32 +109,40 @@ Write-Host "node:   $nodeExe (v$nodeVersionText)"
 Write-Host "npm:    $npmCommand"
 Write-Host "dotnet: $dotnetExe"
 
-if ($VerifyNodeChecksum) {
-    $checksumUri = "https://nodejs.org/dist/v$nodeVersionText/SHASUMS256.txt"
-    $checksumFile = Join-Path ([IO.Path]::GetTempPath()) ("matterhelm-node-shasums-{0}.txt" -f [Guid]::NewGuid().ToString("N"))
-    try {
-        Write-Host "Verifying node.exe against $checksumUri"
+$seaBaseExe = $nodeExe
+$seaBaseTempDir = $null
+try {
+    if ($VerifyNodeChecksum) {
+        $nodeDistUri = "https://nodejs.org/dist/v$nodeVersionText"
+        $checksumUri = "$nodeDistUri/SHASUMS256.txt"
+        $standaloneNodeUri = "$nodeDistUri/win-x64/node.exe"
+        $seaBaseTempDir = Join-Path ([IO.Path]::GetTempPath()) ("matterhelm-node-{0}" -f [Guid]::NewGuid().ToString("N"))
+        $checksumFile = Join-Path $seaBaseTempDir "SHASUMS256.txt"
+        $downloadedNodeExe = Join-Path $seaBaseTempDir "node.exe"
+        [void](New-Item -ItemType Directory -Path $seaBaseTempDir)
+
+        Write-Host "Downloading official Node.js checksums from $checksumUri"
         [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
         Invoke-WebRequest -Uri $checksumUri -OutFile $checksumFile -UseBasicParsing
-        $checksumLine = Get-Content -LiteralPath $checksumFile |
-            Where-Object { $_ -match '^[0-9a-fA-F]{64}\s+\*?win-x64/node\.exe$' } |
-            Select-Object -First 1
-        if ($null -eq $checksumLine) {
-            throw "Official checksum manifest '$checksumUri' has no win-x64/node.exe entry."
+        $checksumLines = @(Get-Content -LiteralPath $checksumFile |
+            Where-Object { $_ -match '^[0-9a-fA-F]{64}\s+\*?win-x64/node\.exe$' })
+        if ($checksumLines.Count -ne 1) {
+            throw "Official checksum manifest '$checksumUri' must contain exactly one win-x64/node.exe entry; found $($checksumLines.Count)."
         }
-        $expectedNodeHash = ($checksumLine -split '\s+')[0].ToLowerInvariant()
-        $actualNodeHash = (Get-FileHash -LiteralPath $nodeExe -Algorithm SHA256).Hash.ToLowerInvariant()
+        $expectedNodeHash = ($checksumLines[0] -split '\s+')[0].ToLowerInvariant()
+
+        Write-Host "Downloading official standalone Node.js executable from $standaloneNodeUri"
+        Invoke-WebRequest -Uri $standaloneNodeUri -OutFile $downloadedNodeExe -UseBasicParsing
+        $actualNodeHash = (Get-FileHash -LiteralPath $downloadedNodeExe -Algorithm SHA256).Hash.ToLowerInvariant()
         if ($actualNodeHash -cne $expectedNodeHash) {
-            throw "node.exe SHA-256 mismatch for '$nodeExe': expected $expectedNodeHash, got $actualNodeHash."
+            throw "Standalone node.exe SHA-256 mismatch for '$downloadedNodeExe': expected $expectedNodeHash, got $actualNodeHash."
         }
-        Write-Host "node.exe SHA-256 verified: $actualNodeHash"
+        $seaBaseExe = $downloadedNodeExe
+        Write-Host "SEA base: $seaBaseExe (verified SHA-256: $actualNodeHash)"
     }
-    finally {
-        if (Test-Path -LiteralPath $checksumFile) {
-            Remove-Item -LiteralPath $checksumFile -Force
-        }
+    else {
+        Write-Host "SEA base: $seaBaseExe (unverified; -VerifyNodeChecksum was not set)"
     }
-}
 
 # --- 1. Bridge: deps, verify, bundle -------------------------------------
 Push-Location $bridgeDir
@@ -171,7 +180,7 @@ function New-SeaSidecar {
         $seaConfig = [ordered]@{
             main = Join-Path $bridgeDist "bridge.cjs"
             mainFormat = "commonjs"
-            executable = $nodeExe
+            executable = $seaBaseExe
             output = $seaOutputPath
             disableExperimentalSEAWarning = $true
             useSnapshot = $false
@@ -588,7 +597,7 @@ if ($null -ne $seaExe) {
     $sidecarLayoutJson = '{"layout":"sea","files":["sidecar/bridge.exe"]}'
 }
 else {
-    Copy-Item -Path $nodeExe -Destination (Join-Path $sidecarDir "node.exe")
+    Copy-Item -Path $seaBaseExe -Destination (Join-Path $sidecarDir "node.exe")
     Copy-Item -Path (Join-Path $bridgeDist "bridge.cjs") -Destination (Join-Path $sidecarDir "bridge.cjs")
     $sidecarLayout = "node.exe + bridge.cjs (ADR-007 section 2 fallback)"
     $sidecarLayoutJson = '{"layout":"node","files":["sidecar/node.exe","sidecar/bridge.cjs"]}'
@@ -623,3 +632,9 @@ foreach ($item in Get-ChildItem -Path $distDir) {
 }
 Write-Host ("  {0,-18} {1,8} MB" -f "TOTAL", (Get-SizeMB $distDir))
 Write-Host "`ndist ready: $distDir"
+}
+finally {
+    if (($null -ne $seaBaseTempDir) -and (Test-Path -LiteralPath $seaBaseTempDir)) {
+        Remove-Item -LiteralPath $seaBaseTempDir -Recurse -Force
+    }
+}

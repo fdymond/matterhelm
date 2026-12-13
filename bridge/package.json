@@ -16,7 +16,7 @@
   "description": "MatterHelm's Matter virtual-device bridge sidecar — exposes a Windows HTPC to Google Home",
   "type": "module",
   "engines": {
-    "node": ">=26.13"
+    "node": ">=26.15"
   },
   "allowScripts": {
     "esbuild": false,
