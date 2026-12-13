@@ -78,3 +78,23 @@ checks or fallback downloads.
 - If the built-in builder regresses, maintainers may opt into the existing
   fallback layout for a non-release diagnostic build. Tagged releases remain
   strict until this ADR is superseded or the regression is resolved.
+
+## 2026-12-13 security update
+
+Node is pinned to 26.15.0 for its December security release. For this version,
+the Authenticode-valid `node.exe` inside the checksum-verified official
+`node-v26.15.0-win-x64.zip` differs from the separately published official
+`win-x64/node.exe`: the archive executable's SHA-256 begins `0f5adbd4` and ends
+`dc73`, and it is 48 KB larger, while the standalone executable's SHA-256 is
+`833569f1bb586ea2e7547383f02b5f1fc3fb70fd9204399c40625603c3794588`.
+Both are signed by the OpenJS Foundation six seconds apart; the corresponding
+Node 26.13.1 files were identical.
+
+Release packaging therefore keeps the exact-version PATH Node as its npm,
+esbuild, and `--build-sea` toolchain, but no longer assumes that executable is
+the SEA base. With `-VerifyNodeChecksum`, `build.ps1` downloads the official
+standalone `win-x64/node.exe` to a temporary directory, verifies it against the
+single matching entry in `SHASUMS256.txt`, and uses that verified file as the
+SEA `executable` (and fallback runtime). The temporary download is removed on
+success or failure. This makes release output independent of whether CI's
+Node setup action installs the archive variant.

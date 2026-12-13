@@ -10,6 +10,12 @@ ADR (see `docs/ENGINEERING-STANDARDS.md`).
 
 ## [Unreleased]
 
+### Changed
+
+- Updated the bundled Node.js runtime to 26.15.0 and the .NET SDK to 10.0.405
+  (runtime 10.0.16) for their December security releases; release builds now
+  verify and embed the official standalone `node.exe` as the sidecar base.
+
 ### Added
 
 - CycloneDX bridge-runtime and SPDX 2.2 whole-distribution SBOMs are now

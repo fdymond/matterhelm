@@ -8,11 +8,11 @@ every contribution.
 
 ## Prerequisites
 
-- Node.js 26 is required. Use the exact patch version in
+- Node.js 26.15.0 is required. Use the exact patch version in
   [`.node-version`](.node-version) — `build.ps1` refuses any other;
   nvm/fnm/Volta users can read the file.
-- The .NET SDK selected by [`global.json`](global.json), including its allowed
-  patch roll-forward.
+- .NET SDK 10.0.405, selected by [`global.json`](global.json) with its allowed
+  patch roll-forward; release packaging requires runtime 10.0.16 or newer.
 - Inno Setup 7.1.1, only when building the installer locally.
 - Windows for `app/` work (WinForms + Win32 P/Invoke); `bridge/` is
   OS-neutral and CI runs it on both `ubuntu-latest` and `windows-latest`.

@@ -79,3 +79,5 @@ inside the 120 MB budget; the first ~60 s after start plateau at ~124 MB until t
 returns memory. Single snapshots taken in that window overstate steady state, so budget checks use
 the settled median of a time series. Uncapped Node 26 measured 141–172 MB; Node 22.23.5 measured
 ~101 MB on the same bundle. Tray: ~18–20 MB private, unchanged.
+
+**2026-12-13 Node 26.15.0 security update:** re-measured on 26.15.0 with the packaged SEA (verified standalone node.exe base, `--max-semi-space-size=8`), sampled every 10 s for 180 s, uncommissioned, default endpoint set, no tray IPC client: transient 124.8 MB for the first 30 s, then settled 103.3–104.3 MB (median 103.7 MB), within the 120 MB budget.
