@@ -10,11 +10,7 @@ ADR (see `docs/ENGINEERING-STANDARDS.md`).
 
 ## [Unreleased]
 
-### Changed
-
-- Updated the bundled Node.js runtime to 26.15.0 and the .NET SDK to 10.0.405
-  (runtime 10.0.16) for their December security releases; release builds now
-  verify and embed the official standalone `node.exe` as the sidecar base.
+## [0.9.1] — 2026-12-13
 
 ### Added
 
@@ -22,6 +18,13 @@ ADR (see `docs/ENGINEERING-STANDARDS.md`).
   published with every release and cryptographically attested on tag builds.
 - Property-based tests for the TypeScript protocol parser with fast-check,
   completing reproducible fuzz coverage on both sides of the IPC contract.
+
+### Changed
+
+- Updated the bundled Node.js runtime to 26.15.0 and the .NET SDK to 10.0.405
+  (runtime 10.0.16) for their December security releases; release builds now
+  verify and embed the official standalone `node.exe` as the sidecar base.
+- Updated the `ws` runtime dependency to 8.23.1.
 
 ### Fixed
 
@@ -809,7 +812,8 @@ for the authoritative, up-to-date version):
   (the full scripted checklist has not yet been executed against the
   packaged dist — needs the human, a Nest hub, and a phone).
 
-[Unreleased]: https://github.com/fdymond/matterhelm/compare/v0.9.0...HEAD
+[Unreleased]: https://github.com/fdymond/matterhelm/compare/v0.9.1...HEAD
+[0.9.1]: https://github.com/fdymond/matterhelm/compare/v0.9.0...v0.9.1
 [0.9.0]: https://github.com/fdymond/matterhelm/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/fdymond/matterhelm/compare/v0.7.1...v0.8.0
 [0.7.1]: https://github.com/fdymond/matterhelm/compare/v0.7.0...v0.7.1
