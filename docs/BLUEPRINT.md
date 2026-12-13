@@ -181,9 +181,12 @@ Every fallback is an absolute `TryPlayAsync`/`TryPauseAsync`
 operation (Play/Pause computes the desired state before delivery), pinned to
 the captured session identity and covered by one four-second route deadline.
 Delivered commands to sessionless players such as Kodi are acknowledged but
-logged as unverifiable. An identical dedicated verb immediately repeated to
+logged as unverifiable; the Pause advisory is WARNed once per player process
+and DEBUG thereafter. An identical dedicated verb immediately repeated to
 the same unverifiable foreground process within two seconds is suppressed;
 outside that window Kodi's toggle-like Pause remains an explicit limitation.
+Before starting a screensaver, MatterHelm retains the last restorable app
+window and ignores screensaver, shell desktop/taskbar, and MatterHelm windows.
 When MatterHelm dismisses a screensaver but Windows refuses to restore the
 captured live window, the next Play, Pause, PlayPause, Next, Previous, or Stop
 step in that same macro is delivered directly to the captured top-level HWND

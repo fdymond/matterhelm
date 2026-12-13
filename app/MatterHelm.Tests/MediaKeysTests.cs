@@ -578,6 +578,42 @@ public sealed class MediaKeysTests
     }
 
     [Fact]
+    public void UnverifiablePauseAdvisoryWarnsOncePerTargetProcessThenUsesDebug()
+    {
+        var target = new MediaAppIdentity(0xF091Cu, "kodi-log-review.exe", null);
+        var controller = new FakeMediaSessionController(
+            MediaSessionSnapshot.NoSession,
+            MediaSessionSnapshot.NoSession,
+            MediaSessionSnapshot.NoSession,
+            MediaSessionSnapshot.NoSession);
+        var foreground = new FakeForegroundSender(target);
+        var log = new TestSupport.LogCapture();
+
+        Assert.True(Route(
+            ForegroundMediaCommand.Pause,
+            controller,
+            foreground,
+            new FakeDelay(),
+            new FakeRepeatGuard(),
+            log));
+        Assert.True(Route(
+            ForegroundMediaCommand.Pause,
+            controller,
+            foreground,
+            new FakeDelay(),
+            new FakeRepeatGuard(),
+            log));
+
+        Assert.Single(log.Snapshot(), entry => entry.Level == "WARN"
+            && entry.Message.Contains("delivered to an unverifiable target", StringComparison.Ordinal));
+        Assert.Single(log.Snapshot(), entry => entry.Level == "DEBUG"
+            && entry.Message.Contains("delivered to an unverifiable target", StringComparison.Ordinal));
+        Assert.Equal(2, log.Snapshot().Count(entry =>
+            entry.Level == "DEBUG"
+            && entry.Message.Contains("path=unverifiable", StringComparison.Ordinal)));
+    }
+
+    [Fact]
     public void SessionOperationsShareOneCancellableRouteDeadlineToken()
     {
         var controller = new FakeMediaSessionController(

@@ -19,6 +19,10 @@ ADR (see `docs/ENGINEERING-STANDARDS.md`).
 
 ### Fixed
 
+- Repeated pause macros now keep the last real app window for focus restore
+  when the screensaver or shell desktop is already in front.
+- The unverifiable-target advisory for sessionless players such as Kodi is now
+  warned once per player process instead of on every pause.
 - Duplicate Google Home activations of an already-running custom-command macro
   are now acknowledged as idempotent no-ops, while genuine action failures are
   logged once with their intent and reason.

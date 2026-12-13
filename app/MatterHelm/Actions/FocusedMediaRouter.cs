@@ -93,6 +93,11 @@ internal sealed record MediaRoutingPolicy(
 /// <summary>Focused-first media routing with ownership-aware current-session verification.</summary>
 internal static class FocusedMediaRouter
 {
+    private const int AdvisoryProcessCapacity = 16;
+    private static readonly Lock AdvisoryGate = new();
+    private static readonly Queue<uint> AdvisoryProcessOrder = new(AdvisoryProcessCapacity);
+    private static readonly HashSet<uint> AdvisoryProcesses = [];
+
     internal static MediaRoutingPolicy ProductionRoutingPolicy { get; } = new(
         SessionTimeout: TimeSpan.FromSeconds(1),
         // WM_APPCOMMAND returns before SMTC necessarily publishes its new state.
@@ -553,7 +558,7 @@ internal static class FocusedMediaRouter
             if (command == ForegroundMediaCommand.Pause)
             {
                 log(
-                    "WARN",
+                    FirstAdvisoryFor(focused.Identity.ProcessId) ? "WARN" : "DEBUG",
                     $"media routing '{verb}': delivered to an unverifiable target; players such as Kodi may treat Pause as a toggle. An immediate identical repeat is suppressed for two seconds, but a later repeat can resume playback.");
             }
         }
@@ -565,6 +570,25 @@ internal static class FocusedMediaRouter
 
     private static bool IsDedicated(ForegroundMediaCommand command) =>
         command is ForegroundMediaCommand.Play or ForegroundMediaCommand.Pause;
+
+    private static bool FirstAdvisoryFor(uint processId)
+    {
+        lock (AdvisoryGate)
+        {
+            if (!AdvisoryProcesses.Add(processId))
+            {
+                return false;
+            }
+
+            AdvisoryProcessOrder.Enqueue(processId);
+            if (AdvisoryProcessOrder.Count > AdvisoryProcessCapacity)
+            {
+                _ = AdvisoryProcesses.Remove(AdvisoryProcessOrder.Dequeue());
+            }
+
+            return true;
+        }
+    }
 
     internal static string Verb(ForegroundMediaCommand command) => command switch
     {
