@@ -17,6 +17,8 @@ internal interface IForegroundWindowNative
 
     string GetWindowTitle(nint window);
 
+    string GetWindowClassName(nint window);
+
     bool IsMinimized(nint window);
 
     void RestoreWindow(nint window);
@@ -73,12 +75,11 @@ internal sealed partial class ScreensaverFocusMemory
         }
     }
 
-    /// <summary>Replaces any prior capture with the current foreground window.</summary>
+    /// <summary>Replaces any prior capture with the current restorable foreground window.</summary>
     internal bool Capture()
     {
         lock (_gate)
         {
-            _capture = null;
             nint window = _native.GetForegroundWindow();
             if (window == 0)
             {
@@ -101,6 +102,15 @@ internal sealed partial class ScreensaverFocusMemory
             }
 
             string title = NormalizeTitle(_native.GetWindowTitle(window));
+            string windowClass = _native.GetWindowClassName(window);
+            if (IsUnrestorable(processId, processName, windowClass))
+            {
+                _log(
+                    "INFO",
+                    $"screensaver focus: kept previous capture; foreground '{title}' ({processName}) is not a restorable app window.");
+                return false;
+            }
+
             _capture = new CapturedWindow(window, processId, processName, title);
             _log("INFO", $"screensaver focus: captured {Describe(_capture)}.");
             return true;
@@ -300,6 +310,12 @@ internal sealed partial class ScreensaverFocusMemory
 
     private static string FormatHandle(nint window) => $"0x{window:X}";
 
+    private static bool IsUnrestorable(uint processId, string processName, string windowClass) =>
+        processId == Environment.ProcessId
+        || processName.EndsWith(".scr", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(windowClass, "WindowsScreenSaverClass", StringComparison.OrdinalIgnoreCase)
+        || windowClass is "Progman" or "WorkerW" or "Shell_TrayWnd" or "Shell_SecondaryTrayWnd";
+
     private static string NormalizeTitle(string title)
     {
         string normalized = title.Replace('\r', ' ').Replace('\n', ' ').Trim();
@@ -334,6 +350,7 @@ internal sealed partial class ScreensaverFocusMemory
 
     private sealed partial class WindowsForegroundWindowNative : IForegroundWindowNative
     {
+        private const int WindowClassCapacity = 256;
         private const int SwRestore = 9;
 
         public nint GetForegroundWindow() => GetForegroundWindowNative();
@@ -383,6 +400,20 @@ internal sealed partial class ScreensaverFocusMemory
             }
         }
 
+        public string GetWindowClassName(nint window)
+        {
+            nint buffer = Marshal.AllocHGlobal(WindowClassCapacity * sizeof(char));
+            try
+            {
+                int copied = GetClassNameW(window, buffer, WindowClassCapacity);
+                return copied > 0 ? Marshal.PtrToStringUni(buffer, copied) : "";
+            }
+            finally
+            {
+                Marshal.FreeHGlobal(buffer);
+            }
+        }
+
         public bool IsMinimized(nint window) => IsIconic(window);
 
         public void RestoreWindow(nint window) => _ = ShowWindow(window, SwRestore);
@@ -411,6 +442,9 @@ internal sealed partial class ScreensaverFocusMemory
 
         [LibraryImport("user32.dll")]
         private static partial int GetWindowTextW(nint window, nint text, int maxCount);
+
+        [LibraryImport("user32.dll")]
+        private static partial int GetClassNameW(nint window, nint className, int maxCount);
 
         [LibraryImport("user32.dll")]
         [return: MarshalAs(UnmanagedType.Bool)]

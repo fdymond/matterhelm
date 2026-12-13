@@ -415,6 +415,80 @@ public sealed class ScreensaverFocusMemoryTests
         Assert.Equal([(nint)0x333], native.ActivationTargets);
     }
 
+    [Theory]
+    [InlineData("Blank Screen Saver", "scrnsave.scr", "")]
+    [InlineData("Blank Screen Saver", "scrnsave", "WindowsScreenSaverClass")]
+    [InlineData("Program Manager", "explorer", "Progman")]
+    [InlineData("Desktop", "explorer", "WorkerW")]
+    [InlineData("Taskbar", "explorer", "Shell_TrayWnd")]
+    [InlineData("Secondary taskbar", "explorer", "Shell_SecondaryTrayWnd")]
+    public void UnrestorableForegroundKeepsPreviousAppCapture(
+        string title,
+        string processName,
+        string windowClass)
+    {
+        var native = new FakeForegroundWindowNative();
+        var logs = new List<(string Level, string Message)>();
+        var memory = new ScreensaverFocusMemory(native, (level, message) => logs.Add((level, message)));
+        Assert.True(memory.Capture());
+        native.ForegroundWindow = 0x222;
+        native.ProcessId = 456;
+        native.ProcessName = processName;
+        native.Title = title;
+        native.WindowClassName = windowClass;
+
+        Assert.False(memory.Capture());
+
+        native.ProcessId = 123;
+        native.ProcessName = "kodi";
+        Assert.True(memory.Restore());
+        Assert.Equal([(nint)0x111], native.ActivationTargets);
+        Assert.Contains(logs, entry => entry.Level == "INFO"
+            && entry.Message == $"screensaver focus: kept previous capture; foreground '{title}' ({processName}) is not a restorable app window.");
+    }
+
+    [Fact]
+    public void MatterHelmForegroundKeepsPreviousAppCapture()
+    {
+        var native = new FakeForegroundWindowNative();
+        var memory = new ScreensaverFocusMemory(native, (_, _) => { });
+        Assert.True(memory.Capture());
+        native.ForegroundWindow = 0x222;
+        native.ProcessId = checked((uint)Environment.ProcessId);
+        native.ProcessName = "MatterHelm";
+        native.Title = "MatterHelm Settings";
+
+        Assert.False(memory.Capture());
+
+        native.ProcessId = 123;
+        native.ProcessName = "kodi";
+        Assert.True(memory.Restore());
+        Assert.Equal([(nint)0x111], native.ActivationTargets);
+    }
+
+    [Fact]
+    public void UnrestorableForegroundWithoutPreviousCaptureLeavesRestoreAsNoOp()
+    {
+        var native = new FakeForegroundWindowNative
+        {
+            ProcessId = 456,
+            ProcessName = "scrnsave.scr",
+            Title = "Blank Screen Saver",
+        };
+        var logs = new List<(string Level, string Message)>();
+        var memory = new ScreensaverFocusMemory(native, (level, message) => logs.Add((level, message)));
+
+        Assert.False(memory.Capture());
+        Assert.False(memory.HasCapture);
+        Assert.True(memory.Restore());
+
+        Assert.Empty(native.ActivationTargets);
+        Assert.Contains(logs, entry => entry.Level == "INFO"
+            && entry.Message.Contains("kept previous capture", StringComparison.Ordinal));
+        Assert.Contains(logs, entry => entry.Level == "INFO"
+            && entry.Message.Contains("no captured foreground window to restore", StringComparison.Ordinal));
+    }
+
     [Fact]
     public void RestoreConsumesCaptureSoASecondStopIsANoOpSuccess()
     {
@@ -489,7 +563,7 @@ public sealed class ScreensaverFocusMemoryTests
     [InlineData("window")]
     [InlineData("process-id")]
     [InlineData("process-name")]
-    public void FailedReplacementCaptureClearsTheOlderCaptureAndLogsWhy(string failure)
+    public void FailedReplacementCaptureKeepsTheOlderCaptureAndLogsWhy(string failure)
     {
         var native = new FakeForegroundWindowNative();
         var logs = new List<(string Level, string Message)>();
@@ -511,9 +585,15 @@ public sealed class ScreensaverFocusMemoryTests
         bool captured = memory.Capture();
 
         Assert.False(captured);
-        Assert.False(memory.HasCapture);
+        Assert.True(memory.HasCapture);
         Assert.Contains(logs, entry => entry.Level == "WARN"
             && entry.Message.Contains("capture skipped", StringComparison.Ordinal));
+
+        native.ForegroundWindow = native.Window;
+        native.ProcessId = 123;
+        native.ProcessName = "kodi";
+        Assert.True(memory.Restore());
+        Assert.Equal([(nint)0x111], native.ActivationTargets);
     }
 
     private static ActionExecutionResult RoutePlay(IForegroundMediaCommandSender sender) =>
@@ -598,6 +678,8 @@ public sealed class ScreensaverFocusMemoryTests
 
         public string Title { get; set; } = "Kodi fullscreen";
 
+        public string WindowClassName { get; set; } = "Kodi";
+
         public bool IsMinimizedResult { get; set; }
 
         public bool ActivationDefaultResult { get; set; } = true;
@@ -649,6 +731,8 @@ public sealed class ScreensaverFocusMemoryTests
         }
 
         public string GetWindowTitle(nint window) => Title;
+
+        public string GetWindowClassName(nint window) => WindowClassName;
 
         public bool IsMinimized(nint window) => IsMinimizedResult;
 
